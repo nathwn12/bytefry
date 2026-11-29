@@ -76,10 +76,13 @@ Working width is capped at 800 px. Export is JPEG at quality 0.8 unless the "aft
 node desktop/build.mjs                # desktop/dist/portable/Bytefry.exe with app/ beside it
 node desktop/build.mjs --installer    # plus desktop/dist/installer/Bytefry-<version>-setup.exe
 node desktop/build.mjs --verify       # the same build plus the off-screen self-check
+node desktop/test.mjs --configuration Release # window-free host suite, after a build
 node tests/run.mjs                    # headless Chromium-family suite (Chrome or Edge), no window
 node third_party/camanjs/verify.mjs   # the shipped CamanJS bytes are the pinned upstream artifact
 node third_party/glfx/verify.mjs      # the same for glfx.js
 ```
+
+The shipped version has one cell: the `<Version>` element in `desktop/MemeFryer.Desktop/MemeFryer.Desktop.csproj`. `desktop/build.mjs` reads it and passes it to the installer.
 
 `node tests/run.mjs` is the gate: no wall-clock assertions, so a busy machine cannot turn it red. `--verify` needs a real window for WebView2 to compose, so it parks one outside every monitor and never activates it. Node 22 or newer runs the web-layer suite. The full command set, release target and icon check are in the repo's own notes.
 

@@ -10,3 +10,6 @@ This file holds policy only. Facts, versions, absolute paths and procedure belon
 - Keep existing project documentation, manual and support links intact. When a duplicated fact appears here, move it to the document or source that owns it and link to it.
 - Archives are frozen and are not documentation migration targets.
 - The vendored documentation gate pins the checker version and hash in its config. Do not edit the checker to make a finding disappear.
+- The shipped version has one cell: the <Version> element in desktop/MemeFryer.Desktop/MemeFryer.Desktop.csproj. The build reads it and passes it to the installer; the changelog and release tag follow it.
+- The gate is `node tests/run.mjs`; the window-free host suite is `node desktop/test.mjs --configuration Release` after a build. The off-screen WebView2 self-check (`node desktop/build.mjs --verify`) stays opt-in because a hosted runner cannot compose a window.
+- The web layer is plain HTML, CSS and JavaScript with no package manifest or install step. Run its scripts with Node directly.
