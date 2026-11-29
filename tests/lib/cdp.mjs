@@ -193,8 +193,28 @@ export async function launch({ headless = true, width = 1280, height = 900 } = {
         async close() {
             try { socket.close(); } catch { /* already closed */ }
             child.kill();
-            await new Promise(resolve => setTimeout(resolve, 200));
-            rmSync(profileDir, { recursive: true, force: true });
+            // Chrome's children can hold profile files briefly after the parent exits.
+            // Wait for the exit, then retry only the throwaway delete: a profile that
+            // still cannot be removed after the retries is reported, not swallowed.
+            if (child.exitCode === null && child.signalCode === null) {
+                await new Promise(resolve => {
+                    const done = () => { clearTimeout(timer); resolve(); };
+                    const timer = setTimeout(done, 2000);
+                    child.once('exit', done);
+                });
+            }
+            let lastError;
+            for (let attempt = 0; attempt < 12; attempt += 1) {
+                try {
+                    rmSync(profileDir, { recursive: true, force: true });
+                    return;
+                } catch (error) {
+                    if (!['EPERM', 'EBUSY'].includes(error.code)) throw error;
+                    lastError = error;
+                    await new Promise(resolve => setTimeout(resolve, 200));
+                }
+            }
+            throw new Error(`could not remove browser profile ${profileDir}: ${lastError?.message ?? 'unknown error'}`);
         },
         get nodeMajor() { return version; }
     };
