@@ -30,7 +30,7 @@ Bytefry is a desktop build of *Meme Deep Fryer*: the original image pipeline, ru
 Take the installer or the portable build from [releases](https://github.com/nathwn12/bytefry/releases/latest).
 
 - The installer is per-user: no administrator rights, and a newer version upgrades in place. It registers the Apps & Features entry that a newer version replaces and that removes the app.
-- The portable build is `Bytefry.exe` with its `app\` folder beside it; keep the two together.
+- The portable release is a `.zip` archive. Unzip it before running, and keep `Bytefry.exe` with its `app\` folder; the two belong together.
 - Or build it from source, which needs the .NET SDK 10 — see [Development](#development).
 
 ## Use it
