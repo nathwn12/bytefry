@@ -210,6 +210,13 @@ export const PROBE = `(() => {
     return JSON.stringify({ width: canvasEl.width, height: canvasEl.height, bytes: bytesToBase64(pixels) });
   };
 
+  t.previewPixelsBase64 = function () {
+    const previewEl = document.getElementById('preview-canvas');
+    if (!previewEl) return JSON.stringify({ ok: false });
+    const pixels = previewEl.getContext('2d').getImageData(0, 0, previewEl.width, previewEl.height).data;
+    return JSON.stringify({ width: previewEl.width, height: previewEl.height, hidden: previewEl.hidden, bytes: bytesToBase64(pixels) });
+  };
+
   t.sourcePixelsBase64 = async function (url) {
     const image = new Image();
     await new Promise(function (resolve, reject) {

@@ -241,14 +241,14 @@ export async function run({ browser, base, fixtures }) {
             version: 1,
             saveImage: function (args) {
                 window.__nativeCalls.push(args);
-                return Promise.resolve({ path: 'C:\\\\out\\\\deepfried.jpg' });
+                return Promise.resolve({ path: 'C:\\\\out\\\\bytefry.jpg' });
             }
         };
         window.__t.armSave();
         window.__t.pressSave();
         return JSON.stringify({ calls: window.__nativeCalls.length });
     })()`);
-    await page.waitFor('document.getElementById("statustext").textContent === "Saved deepfried.jpg"', 30000);
+    await page.waitFor('document.getElementById("statustext").textContent === "Saved bytefry.jpg"', 30000);
 
     const nativePayload = await page.evaluateJson(`(() => {
         const call = window.__nativeCalls[0] || {};

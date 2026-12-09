@@ -27,6 +27,8 @@
     var MAX_CANVAS_PIXELS = 16777216;
     var NUB_CENTRE_OFFSET = 4;
     var KEY_RENDER_DELAY = 320;
+    var PREVIEW_MAX_EDGE = 800;
+    var SETTLE_DELAY_MS = 150;
 
     var ABORTED = { aborted: true };
 
@@ -40,6 +42,7 @@
         area: byId('stage-area'),
         frame: byId('frame'),
         canvas: byId('canvas'),
+        preview: byId('preview-canvas'),
         nubs: byId('nubs'),
         empty: byId('stage-empty'),
         progress: byId('progress'),
@@ -66,6 +69,7 @@
     };
 
     var ctx = el.canvas.getContext('2d');
+    var previewCtx = el.preview ? el.preview.getContext('2d') : null;
     var filterInputs = Array.prototype.slice.call(
         document.querySelectorAll('#Filters input[data-filter]'));
     var allRangeInputs = Array.prototype.slice.call(
@@ -90,7 +94,10 @@
         sourceBytes: null,
         sourceMime: '',
         sourceExt: '',
-        adoptToken: 0
+        adoptToken: 0,
+        previewCam: null,
+        previewDirty: false,
+        previewToken: 0
     };
 
     var pendingSource = null;
@@ -333,32 +340,36 @@
         };
     }
 
-    function bulge(snapshot) {
+    function bulge(snapshot, targetCanvas, targetCtx, scaleX, scaleY) {
         var snap = snapshot || bulgeSnapshot();
         if (!snap.enabled || !snap.nubs.length) return;
 
         var canvasFx = getFxCanvas();
         if (!canvasFx) return;
 
+        var target = targetCanvas || el.canvas;
+        var targetContext = targetCtx || ctx;
+        var sx = scaleX || 1;
+        var sy = scaleY || sx;
         var strength = snap.strength;
         var radius = snap.radiusFraction *
-            (el.canvas.width + el.canvas.height) / 2;
+            (target.width + target.height) / 2;
 
         var texture = null;
         try {
-            texture = canvasFx.texture(el.canvas);
+            texture = canvasFx.texture(target);
             var out = canvasFx.draw(texture);
             for (var i = 0; i < snap.nubs.length; i++) {
                 var nub = snap.nubs[i];
                 out = out.bulgePinch(
-                    nub.x - NUB_CENTRE_OFFSET,
-                    nub.y - NUB_CENTRE_OFFSET,
+                    (nub.x - NUB_CENTRE_OFFSET) * sx,
+                    (nub.y - NUB_CENTRE_OFFSET) * sy,
                     radius,
                     strength);
             }
             out.update();
-            ctx.clearRect(0, 0, el.canvas.width, el.canvas.height);
-            ctx.drawImage(canvasFx, 0, 0);
+            targetContext.clearRect(0, 0, target.width, target.height);
+            targetContext.drawImage(canvasFx, 0, 0);
         } catch (err) {
             fxBroken = true;
             disableBulge(err);
@@ -369,35 +380,174 @@
         }
     }
 
-    function previewBulge() {
-        if (!state.loaded || !state.image) return;
+    var previewFrameId = 0;
+    var settleTimer = 0;
+    var previewSeq = 0;
+    var coveredSeq = 0;
+    var queuedPreviewSeq = 0;
+    var previewRendering = false;
+    var previewAgain = false;
+    var previewInitWaits = 0;
 
-        if (state.rendering) {
-            state.previewPending = true;
-            return;
+    function previewDimensions() {
+        if (!el.canvas.width || !el.canvas.height) return null;
+        var scale = Math.min(1,
+            PREVIEW_MAX_EDGE / Math.max(el.canvas.width, el.canvas.height));
+        return {
+            width: Math.max(1, Math.round(el.canvas.width * scale)),
+            height: Math.max(1, Math.round(el.canvas.height * scale))
+        };
+    }
+
+    function syncPreviewSize() {
+        if (!el.preview) return null;
+        var dims = previewDimensions();
+        if (!dims) return null;
+        if (el.preview.width !== dims.width || el.preview.height !== dims.height) {
+            el.preview.width = dims.width;
+            el.preview.height = dims.height;
+            el.preview.removeAttribute('data-caman-id');
+            state.previewCam = null;
+            previewInitWaits = 0;
         }
+        return dims;
+    }
 
+    function createPreviewCam() {
+        if (state.previewCam) return state.previewCam;
+        if (!el.preview || typeof Caman !== 'function') return null;
+        try {
+            state.previewCam = Caman(el.preview, function () { });
+        } catch (ignored) {
+            state.previewCam = null;
+        }
+        return state.previewCam;
+    }
+
+    function hidePreview() {
+        state.previewToken += 1;
+        state.previewDirty = false;
+        previewAgain = false;
+        if (el.preview) el.preview.hidden = true;
+    }
+
+    function showPreview(token) {
+        if (token !== state.previewToken || !el.preview) return;
+        el.preview.hidden = false;
         state.previewing = true;
+        state.previewDirty = true;
         syncExportState();
-
-        ctx.clearRect(0, 0, el.canvas.width, el.canvas.height);
-        ctx.drawImage(state.image, 0, 0, el.canvas.width, el.canvas.height);
-        bulge();
-
         if (!el.status.getAttribute('data-kind') && el.status.textContent !== 'Preview') {
             setStatus('Preview');
         }
     }
 
+    function renderPreview() {
+        if (!state.loaded || !state.image || !el.preview || !previewCtx) return;
+        if (queuedPreviewSeq <= coveredSeq) return;
+        if (state.rendering) {
+            state.previewPending = true;
+            return;
+        }
+        if (previewRendering) {
+            previewAgain = true;
+            return;
+        }
+        var dims = syncPreviewSize();
+        if (!dims) return;
+        var token = ++state.previewToken;
+        var scaleX = dims.width / el.canvas.width;
+        var scaleY = dims.height / el.canvas.height;
+        previewCtx.clearRect(0, 0, dims.width, dims.height);
+        previewCtx.drawImage(state.image, 0, 0, dims.width, dims.height);
+        bulge(bulgeSnapshot(), el.preview, previewCtx, scaleX, scaleY);
+        var cam = createPreviewCam();
+        if (!cam) {
+            showPreview(token);
+            return;
+        }
+        if (!cam.initializedPixelData) {
+            previewInitWaits += 1;
+            if (previewInitWaits <= 30) {
+                requestPreviewRender();
+                return;
+            }
+            showPreview(token);
+            return;
+        }
+        previewInitWaits = 0;
+        if (typeof cam.reloadCanvasData === 'function') cam.reloadCanvasData();
+        var anyFilter = false;
+        filterInputs.forEach(function (input) {
+            var amount = parseFloat(input.value);
+            if (amount !== 0) {
+                anyFilter = true;
+                cam[input.dataset.filter](amount);
+            }
+        });
+        if (!anyFilter) {
+            showPreview(token);
+            return;
+        }
+        previewRendering = true;
+        cam.render(function () {
+            previewRendering = false;
+            showPreview(token);
+            if (previewAgain) {
+                previewAgain = false;
+                requestPreviewRender();
+            }
+        });
+    }
 
-    var previewFrameId = 0;
-
-    function requestPreviewBulge() {
+    function requestPreviewRender() {
         if (previewFrameId) return;
         previewFrameId = window.requestAnimationFrame(function () {
             previewFrameId = 0;
-            previewBulge();
+            renderPreview();
         });
+    }
+
+    function requestPreviewBulge() {
+        previewSeq += 1;
+        queuedPreviewSeq = previewSeq;
+        if (state.loaded && state.image) {
+            state.previewing = true;
+            syncExportState();
+        }
+        requestPreviewRender();
+    }
+
+    function schedulePreviewAndSettle() {
+        if (!state.loaded || !state.image || !el.preview) return;
+        previewSeq += 1;
+        queuedPreviewSeq = previewSeq;
+        state.previewDirty = true;
+        state.previewing = true;
+        syncExportState();
+        var seq = previewSeq;
+        requestPreviewRender();
+        window.clearTimeout(settleTimer);
+        settleTimer = window.setTimeout(function () {
+            settleTimer = 0;
+            if (seq !== previewSeq || !state.previewDirty) return;
+            requestRender();
+        }, SETTLE_DELAY_MS);
+    }
+
+    function cancelSettle() {
+        window.clearTimeout(settleTimer);
+        settleTimer = 0;
+    }
+
+    function resetPreviewRequests() {
+        state.previewing = false;
+        cancelQueuedPreview();
+        cancelSettle();
+        hidePreview();
+        previewSeq += 1;
+        queuedPreviewSeq = previewSeq;
+        coveredSeq = previewSeq;
     }
 
     function cancelQueuedPreview() {
@@ -681,6 +831,10 @@
     function requestRender() {
         if (!state.loaded || !state.image) return;
 
+        hidePreview();
+        cancelSettle();
+        coveredSeq = previewSeq;
+
         if (state.rendering) {
             state.pending = true;
             state.token += 1;
@@ -768,6 +922,7 @@
     }
 
     function beginLoad() {
+        resetPreviewRequests();
         state.loadToken += 1;
         state.loading = true;
 
@@ -837,6 +992,15 @@
             state.cam = (typeof Caman === 'function')
                 ? Caman(el.canvas, function () { requestRender(); })
                 : null;
+
+            if (el.preview && previewCtx) {
+                var previewDims = syncPreviewSize();
+                if (previewDims) {
+                    previewCtx.clearRect(0, 0, previewDims.width, previewDims.height);
+                    previewCtx.drawImage(loaded, 0, 0, previewDims.width, previewDims.height);
+                }
+                createPreviewCam();
+            }
         } catch (err) {
             if (window.console) console.error(err);
             state.image = null;
@@ -844,6 +1008,8 @@
             state.loading = false;
             state.previewing = false;
             state.previewPending = false;
+            state.previewCam = null;
+            resetPreviewRequests();
             el.meta.textContent = describeImage(loaded, el.canvas);
             el.canvas.setAttribute('aria-label',
                 'Image could not be prepared, ' + el.canvas.width + ' by ' +
@@ -1009,7 +1175,7 @@
             ext = '.png';
             dataUrl = el.canvas.toDataURL('image/png');
         }
-        var name = 'deepfried_' + Math.floor(Date.now()) + ext;
+        var name = 'bytefry_' + Math.floor(Date.now()) + ext;
 
         if (host) {
             setStatus('Choose where to save…');
@@ -1017,7 +1183,7 @@
                 dataUrl: dataUrl,
                 mime: mime,
                 suggestedName: name,
-                title: 'Save deep-fried image'
+                title: 'Save image'
             }).then(function (result) {
                 if (!result) {
                     setStatus('Save cancelled.');
@@ -1192,6 +1358,7 @@
             input.addEventListener('input', function () {
                 values[input.dataset.filter] = input.value;
                 syncOutput(input);
+                schedulePreviewAndSettle();
             });
             input.addEventListener('change', function () {
                 values[input.dataset.filter] = input.value;
@@ -1201,7 +1368,10 @@
         });
 
         [el.jpegTimes, el.jpegQuality].forEach(function (input) {
-            input.addEventListener('input', function () { syncOutput(input); });
+            input.addEventListener('input', function () {
+                syncOutput(input);
+                schedulePreviewAndSettle();
+            });
             input.addEventListener('change', function () {
                 syncOutput(input);
                 requestRender();
@@ -1222,7 +1392,10 @@
         });
 
         [el.strength, el.radius].forEach(function (input) {
-            input.addEventListener('input', function () { syncOutput(input); });
+            input.addEventListener('input', function () {
+                syncOutput(input);
+                schedulePreviewAndSettle();
+            });
             input.addEventListener('change', function () {
                 syncOutput(input);
                 requestRender();
