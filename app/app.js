@@ -24,10 +24,9 @@
 (function () {
     'use strict';
 
-    var MAX_CANVAS_WIDTH = 800;      // canvas.width = Math.min(800, img.width)
-    var NUB_CENTRE_OFFSET = 4;       // bulgePinch(nub.x - 4, nub.y - 4, ...)
-    var DEFAULT_SAVE_QUALITY = 0.8;  // downloadCanvasB64 default
-    var KEY_RENDER_DELAY = 320;      // debounce for keyboard nudge
+    var MAX_CANVAS_PIXELS = 16777216;
+    var NUB_CENTRE_OFFSET = 4;
+    var KEY_RENDER_DELAY = 320;
 
     var ABORTED = { aborted: true };
 
@@ -63,7 +62,8 @@
         jpegAfter: byId('jpeg-after'),
         jpegOpts: byId('jpeg_opts'),
         jpegTimes: byId('jpeg_times'),
-        jpegQuality: byId('jpeg_quality')
+        jpegQuality: byId('jpeg_quality'),
+        saveFormat: byId('save-format')
     };
 
     var ctx = el.canvas.getContext('2d');
@@ -76,7 +76,6 @@
 
     var state = {
         image: null,        // original_img: the decoded source, at natural size
-        sourceUrl: null,    // original_img_url: pristine canvas-sized JPEG
         cam: null,
         nubs: [],
         loaded: false,
@@ -168,13 +167,14 @@
         filterInputs.forEach(function (input) { input.disabled = !on; });
         el.jpegBefore.disabled = !on;
         el.jpegAfter.disabled = !on;
-        el.jpegTimes.disabled = !on;
-        el.jpegQuality.disabled = !on;
         el.unlock.disabled = !on;
+        syncPanels();
     }
 
     function syncPanels() {
         var bulgeOn = el.unlock.checked && state.loaded;
+        var crushOn = state.loaded && (el.jpegBefore.checked || el.jpegAfter.checked);
+        var saveJpeg = state.loaded && el.saveFormat && el.saveFormat.value === 'jpeg';
 
         el.bulgeOpts.hidden = !el.unlock.checked;
         el.jpegOpts.hidden = !(el.jpegBefore.checked || el.jpegAfter.checked);
@@ -182,6 +182,8 @@
         el.strength.disabled = !bulgeOn;
         el.radius.disabled = !bulgeOn;
         el.addNub.disabled = !bulgeOn;
+        el.jpegTimes.disabled = !crushOn;
+        el.jpegQuality.disabled = !(crushOn || saveJpeg);
     }
 
 
@@ -193,6 +195,17 @@
 
     function syncHostUi() {
         el.copyBtn.hidden = !hostBridge();
+    }
+
+    function clearHostSource() {
+        var host = hostBridge();
+        if (!host || typeof host.clearSource !== 'function') return;
+        try {
+            var result = host.clearSource({});
+            if (result && typeof result.catch === 'function') {
+                result.catch(function () { });
+            }
+        } catch (ignored) { }
     }
 
 
@@ -224,22 +237,32 @@
         if (window.console) console.warn('bulge disabled:', err);
     }
 
-    function bulge() {
-        if (!el.unlock.checked) return;
+    function bulgeSnapshot() {
+        return {
+            enabled: !!(el.unlock && el.unlock.checked),
+            strength: parseFloat(el.strength.value),
+            radiusFraction: parseFloat(el.radius.value),
+            nubs: state.nubs.map(function (nub) { return { x: nub.x, y: nub.y }; })
+        };
+    }
+
+    function bulge(snapshot) {
+        var snap = snapshot || bulgeSnapshot();
+        if (!snap.enabled || !snap.nubs.length) return;
 
         var canvasFx = getFxCanvas();
         if (!canvasFx) return;
 
-        var strength = parseFloat(el.strength.value);
-        var radius = parseFloat(el.radius.value) *
+        var strength = snap.strength;
+        var radius = snap.radiusFraction *
             (el.canvas.width + el.canvas.height) / 2;
 
         var texture = null;
         try {
             texture = canvasFx.texture(el.canvas);
             var out = canvasFx.draw(texture);
-            for (var i = 0; i < state.nubs.length; i++) {
-                var nub = state.nubs[i];
+            for (var i = 0; i < snap.nubs.length; i++) {
+                var nub = snap.nubs[i];
                 out = out.bulgePinch(
                     nub.x - NUB_CENTRE_OFFSET,
                     nub.y - NUB_CENTRE_OFFSET,
@@ -247,6 +270,7 @@
                     strength);
             }
             out.update();
+            ctx.clearRect(0, 0, el.canvas.width, el.canvas.height);
             ctx.drawImage(canvasFx, 0, 0);
         } catch (err) {
             fxBroken = true;
@@ -259,7 +283,7 @@
     }
 
     function previewBulge() {
-        if (!state.loaded || !state.sourceUrl) return;
+        if (!state.loaded || !state.image) return;
 
         if (state.rendering) {
             state.previewPending = true;
@@ -269,6 +293,7 @@
         state.previewing = true;
         syncExportState();
 
+        ctx.clearRect(0, 0, el.canvas.width, el.canvas.height);
         ctx.drawImage(state.image, 0, 0, el.canvas.width, el.canvas.height);
         bulge();
 
@@ -277,6 +302,24 @@
         }
     }
 
+
+    var previewFrameId = 0;
+
+    function requestPreviewBulge() {
+        if (previewFrameId) return;
+        previewFrameId = window.requestAnimationFrame(function () {
+            previewFrameId = 0;
+            previewBulge();
+        });
+    }
+
+    function cancelQueuedPreview() {
+        if (previewFrameId) {
+            window.cancelAnimationFrame(previewFrameId);
+            previewFrameId = 0;
+        }
+        state.previewPending = false;
+    }
 
     function clamp(value, low, high) {
         return value < low ? low : (value > high ? high : value);
@@ -341,13 +384,14 @@
             nub.x = clamp((event.clientX - rect.left) / rect.width, 0, 1) * el.canvas.width;
             nub.y = clamp((event.clientY - rect.top) / rect.height, 0, 1) * el.canvas.height;
             placeNub(nub);
-            previewBulge();
+            requestPreviewBulge();
         });
 
         node.addEventListener('pointerup', function (event) {
             if (!drag || drag.id !== event.pointerId) return;
             var moved = drag.moved;
             drag = null;
+            cancelQueuedPreview();
             if (moved) requestRender();
             else removeNub(nub);          // a plain click deletes the point
         });
@@ -355,6 +399,7 @@
         node.addEventListener('pointercancel', function () {
             if (!drag) return;
             drag = null;
+            cancelQueuedPreview();
             requestRender();
         });
 
@@ -381,7 +426,7 @@
 
             event.preventDefault();
             placeNub(nub);
-            previewBulge();
+            requestPreviewBulge();
             scheduleRender();
         });
 
@@ -426,7 +471,7 @@
 
     function loadInto(image, src) {
         return new Promise(function (resolve, reject) {
-            image.onload = function () { resolve(); };
+            image.onload = function () { resolve(image); };
             image.onerror = function () { reject(new Error('the image could not be decoded')); };
             image.src = src;
         });
@@ -434,98 +479,131 @@
 
     function createRenderJob() {
         state.token += 1;
+        var valuesSnapshot = {};
+        Object.keys(values).forEach(function (name) { valuesSnapshot[name] = values[name]; });
+        var quality = parseFloat(el.jpegQuality.value);
+        var repetitions = parseInt(el.jpegTimes.value, 10);
         return {
             token: state.token,
-            image: new Image(),
-            repetitions: parseInt(el.jpegTimes.value, 10),
-            left: 0,
-            pass: 0,
-            quality: parseFloat(el.jpegQuality.value),
+            sourceImage: state.image,
+            width: el.canvas.width,
+            height: el.canvas.height,
+            values: valuesSnapshot,
+            jpegBefore: !!el.jpegBefore.checked,
+            jpegAfter: !!el.jpegAfter.checked,
+            repetitions: isFinite(repetitions) && repetitions > 0 ? repetitions : 0,
+            quality: isFinite(quality) ? clamp(quality, 0, 1) : 1,
+            bulgeState: bulgeSnapshot(),
             check: function () {
                 if (this.token !== state.token) throw ABORTED;
             }
         };
     }
 
+    function canvasToBlob(canvas, type, quality) {
+        return new Promise(function (resolve, reject) {
+            canvas.toBlob(function (blob) {
+                if (blob) resolve(blob);
+                else reject(new Error('the image could not be encoded'));
+            }, type, quality);
+        });
+    }
+
+    async function decodeBlob(blob) {
+        if (typeof createImageBitmap === 'function') {
+            return createImageBitmap(blob);
+        }
+        var url = URL.createObjectURL(blob);
+        try {
+            return await loadInto(new Image(), url);
+        } finally {
+            URL.revokeObjectURL(url);
+        }
+    }
+
+    function drawEdgeSeam() {
+        if (el.canvas.height < 3) return;
+        var copy = document.createElement('canvas');
+        copy.width = el.canvas.width;
+        copy.height = el.canvas.height;
+        copy.getContext('2d').drawImage(el.canvas, 0, 0);
+        ctx.clearRect(0, 0, el.canvas.width, 1);
+        ctx.drawImage(copy, 0, 0, el.canvas.width, 2, 0, -1, el.canvas.width, 2);
+        ctx.clearRect(0, el.canvas.height - 1, el.canvas.width, 1);
+        ctx.drawImage(copy, 0, el.canvas.height - 2, el.canvas.width, 1, 0, el.canvas.height - 1, el.canvas.width, 1);
+    }
+
+    async function crushPass(job) {
+        if (!job.repetitions) return;
+        setStatus('Recompressing');
+        for (var i = 0; i < job.repetitions; i++) {
+            job.check();
+            setStep(i + '/' + job.repetitions);
+            drawEdgeSeam();
+            var blob = await canvasToBlob(el.canvas, 'image/jpeg', job.quality);
+            job.check();
+            var decoded = await decodeBlob(blob);
+            job.check();
+            ctx.clearRect(0, 0, job.width, job.height);
+            ctx.drawImage(decoded, 0, 0, job.width, job.height);
+            if (typeof decoded.close === 'function') decoded.close();
+        }
+        drawEdgeSeam();
+        setStep('');
+    }
+
     async function renderJob(job) {
-        await loadInto(job.image, state.sourceUrl);
-        await jpegize(job);
-    }
-
-    async function jpegize(job) {
         job.check();
-
-        var crushThisPass =
-            (job.pass === 0 && el.jpegBefore.checked) ||
-            (job.pass === 1 && el.jpegAfter.checked);
-
-        job.left = crushThisPass ? job.repetitions : 0;
-
-        if (job.pass > 0) {
-            await loadInto(job.image, el.canvas.toDataURL('image/jpeg'));
-            job.check();
-        }
-
-        await jpegizeInner(job);
-    }
-
-    async function jpegizeInner(job) {
+        ctx.clearRect(0, 0, job.width, job.height);
+        ctx.drawImage(job.sourceImage, 0, 0, job.width, job.height);
+        if (job.jpegBefore) await crushPass(job);
         job.check();
-
-        var image = job.image;
-        ctx.drawImage(image, 0, 0, image.width, image.height, 0, 0, image.width, image.height);
-        ctx.drawImage(image, 0, 0, image.width, 2, 0, -1, image.width, 2);
-        ctx.drawImage(image, 0, image.height - 2, image.width, 1, 0, image.height - 1, image.width, 1);
-
-        if (job.left > 0) {
-            setStatus('Recompressing');
-            setStep((job.repetitions - job.left) + '/' + job.repetitions);
-            job.left -= 1;
-            await loadInto(job.image, el.canvas.toDataURL('image/jpeg',
-                Math.max(0, job.quality + Math.random() * 0.025)));
-            job.check();
-            return jpegizeInner(job);
-        }
-
-        if (job.pass === 0) {
-            await applyFilters(job);
-            job.pass += 1;
-            return jpegize(job);
-        }
+        await applyFilters(job);
+        job.check();
+        if (job.jpegAfter) await crushPass(job);
+        job.check();
     }
 
     async function applyFilters(job) {
         setStatus('Applying filters');
-        bulge();
+        bulge(job.bulgeState);
         job.check();
 
         var cam = state.cam;
         if (!cam) return;
 
+        var anyFilter = filterInputs.some(function (input) {
+            return parseFloat(job.values[input.dataset.filter]) !== 0;
+        });
+        if (!anyFilter) return;
+
         if (typeof cam.reloadCanvasData === 'function') cam.reloadCanvasData();
 
         filterInputs.forEach(function (input) {
             var name = input.dataset.filter;
-            var amount = parseFloat(values[name]);
+            var amount = parseFloat(job.values[name]);
             if (amount !== 0) cam[name](amount);
         });
 
         await new Promise(function (resolve) {
             cam.render(function () { resolve(); });
         });
+        job.check();
     }
 
     function requestRender() {
-        if (!state.loaded || !state.sourceUrl) return;
+        if (!state.loaded || !state.image) return;
 
         if (state.rendering) {
             state.pending = true;
+            state.token += 1;
             return;
         }
 
         /* The adopted image stays "loading" until its render actually starts.
          * Caman calls back asynchronously; clearing loading in adoptImage left
          * a gap where the canvas was rejected as "Nothing to export yet". */
+        cancelQueuedPreview();
         state.loading = false;
         state.rendering = true;
         state.previewing = false;
@@ -566,7 +644,7 @@
 
                 if (state.previewPending) {
                     state.previewPending = false;
-                    previewBulge();
+                    requestPreviewBulge();
                 }
 
                 syncExportState();
@@ -640,15 +718,27 @@
     }
 
     function adoptImage(loaded, name) {
+        var naturalWidth = loaded.naturalWidth || loaded.width;
+        var naturalHeight = loaded.naturalHeight || loaded.height;
+        if (!naturalWidth || !naturalHeight ||
+            naturalWidth * naturalHeight > MAX_CANVAS_PIXELS) {
+            state.hasRendered = false;
+            state.token += 1;
+            state.loading = false;
+            setStatus('Image too large: it exceeds the ' + MAX_CANVAS_PIXELS + ' pixel limit.', 'error');
+            syncExportState();
+            return;
+        }
+
         state.hasRendered = false;
         state.token += 1;
 
         try {
             clearNubs();
 
-            var ratio = loaded.width / loaded.height;
-            el.canvas.width = Math.min(MAX_CANVAS_WIDTH, loaded.width);
-            el.canvas.height = el.canvas.width / ratio;
+            var ratio = naturalWidth / naturalHeight;
+            el.canvas.width = naturalWidth;
+            el.canvas.height = Math.max(1, Math.round(el.canvas.width / ratio));
 
             state.image = loaded;
             state.sourceName = name || '';
@@ -656,20 +746,13 @@
             el.canvas.removeAttribute('data-caman-id');
             ctx.clearRect(0, 0, el.canvas.width, el.canvas.height);
             ctx.drawImage(loaded, 0, 0, el.canvas.width, el.canvas.height);
-            /* The pristine copy is a pipeline input, not an export. Encode it
-             * off the displayed canvas so it cannot be mistaken for one. */
-            var sourceCopy = document.createElement('canvas');
-            sourceCopy.width = el.canvas.width;
-            sourceCopy.height = el.canvas.height;
-            sourceCopy.getContext('2d').drawImage(el.canvas, 0, 0);
-            state.sourceUrl = sourceCopy.toDataURL('image/jpeg');
 
             state.cam = (typeof Caman === 'function')
                 ? Caman(el.canvas, function () { requestRender(); })
                 : null;
         } catch (err) {
             if (window.console) console.error(err);
-            state.sourceUrl = null;
+            state.image = null;
             state.cam = null;
             state.loading = false;
             state.previewing = false;
@@ -745,6 +828,7 @@
         releaseObjectUrl();
         lastObjectUrl = url;
 
+        clearHostSource();
         loadSource(url, file.name);
     }
 
@@ -770,26 +854,31 @@
     }
 
 
-    function exportQuality() {
-        if (!el.jpegAfter.checked) return DEFAULT_SAVE_QUALITY;
+    function saveFormat() {
+        return el.saveFormat && el.saveFormat.value === 'jpeg' ? 'jpeg' : 'png';
+    }
 
+    function sliderQuality() {
         var parsed = parseFloat(el.jpegQuality.value);
-        return isFinite(parsed) ? parsed : DEFAULT_SAVE_QUALITY;
+        return isFinite(parsed) ? clamp(parsed, 0, 1) : 1;
     }
 
     function exportImage() {
         if (!state.loaded) return;
         if (!requireFinalCanvas()) return;
 
-        var dataUrl = el.canvas.toDataURL('image/jpeg', exportQuality());
-        var name = 'deepfried_' + Math.floor(Date.now()) + '.jpg';
+        var isJpeg = saveFormat() === 'jpeg';
+        var dataUrl = isJpeg
+            ? el.canvas.toDataURL('image/jpeg', sliderQuality())
+            : el.canvas.toDataURL('image/png');
+        var name = 'deepfried_' + Math.floor(Date.now()) + (isJpeg ? '.jpg' : '.png');
         var host = hostBridge();
 
         if (host) {
             setStatus('Choose where to save…');
             host.saveImage({
                 dataUrl: dataUrl,
-                mime: 'image/jpeg',
+                mime: isJpeg ? 'image/jpeg' : 'image/png',
                 suggestedName: name,
                 title: 'Save deep-fried image'
             }).then(function (result) {
@@ -809,7 +898,7 @@
         var bytes = new Uint8Array(binary.length);
         for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
 
-        var url = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }));
+        var url = URL.createObjectURL(new Blob([bytes], { type: isJpeg ? 'image/jpeg' : 'image/png' }));
         var link = document.createElement('a');
         link.href = url;
         link.download = name;
@@ -982,6 +1071,12 @@
                 requestRender();
             });
         });
+
+        if (el.saveFormat) {
+            el.saveFormat.addEventListener('change', function () {
+                syncPanels();
+            });
+        }
 
         el.unlock.addEventListener('change', function () {
             syncPanels();

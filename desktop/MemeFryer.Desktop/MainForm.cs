@@ -215,16 +215,26 @@ internal sealed class MainForm : Form
 
     private async void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
-        var bridge = _bridge;
-        if (bridge is null) return;
+        try
+        {
+            if (IsDisposed) return;
 
-        var reply = await bridge.HandleAsync(e.WebMessageAsJson);
-        if (reply is null) return;
+            var bridge = _bridge;
+            if (bridge is null) return;
 
-        var core = _webView.CoreWebView2;
-        if (core is null) return;
+            var reply = await bridge.HandleAsync(e.WebMessageAsJson);
+            if (reply is null) return;
+            if (IsDisposed || !_webView.IsHandleCreated) return;
 
-        core.PostWebMessageAsJson(reply);
+            var core = _webView.CoreWebView2;
+            if (core is null) return;
+
+            core.PostWebMessageAsJson(reply);
+        }
+        catch (Exception ex)
+        {
+            Trace.WriteLine($"[meme-fryer] web message failed: {ex}");
+        }
     }
 
     private void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
