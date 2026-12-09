@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
@@ -45,9 +45,41 @@ async function saveDefaultPixels(page) {
     })()`);
 }
 
+async function saveRawBytes(page) {
+    return page.evaluateJson(`(async () => {
+        window.__t.armSave();
+        window.__t.pressSave();
+        return await window.__t.savedBytesBase64();
+    })()`);
+}
+
+function rgbMeanAbsDiff(left, right) {
+    const a = decodedBytes(left);
+    const b = decodedBytes(right);
+    let sum = 0;
+    let count = 0;
+    for (let i = 0; i + 2 < a.length && i + 2 < b.length; i += 4) {
+        for (let k = 0; k < 3; k++) {
+            sum += Math.abs(a[i + k] - b[i + k]);
+            count += 1;
+        }
+    }
+    return count ? sum / count : Infinity;
+}
+
+async function setFilterAndWait(page, id, value) {
+    await page.evaluate(`(() => {
+        const control = document.getElementById(${JSON.stringify(id)});
+        control.value = ${JSON.stringify(value)};
+        control.dispatchEvent(new Event('input', { bubbles: true }));
+        control.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+    })()`);
+    await page.waitFor('document.getElementById("statustext").textContent === "Done"', 60000);
+}
+
 async function neutralState(page) {
     return page.evaluateJson(`JSON.stringify({
-        format: document.getElementById('save-format').value,
         jpegBefore: document.getElementById('jpeg-before').checked,
         jpegAfter: document.getElementById('jpeg-after').checked,
         times: document.getElementById('jpeg_times').value,
@@ -58,7 +90,7 @@ async function neutralState(page) {
 }
 
 function isNeutral(state) {
-    return state.format === 'png' && state.jpegBefore === false && state.jpegAfter === false &&
+    return state.jpegBefore === false && state.jpegAfter === false &&
         state.times === '0' && Number(state.quality) === 1 &&
         state.filters.every(value => value === '0') && state.bulge === false;
 }
@@ -212,6 +244,62 @@ export async function run({ browser, base, fixtures, scratch }) {
         ok: saved.ok === true && samePixels(saved, source),
         detail: JSON.stringify({ source: describePixels(source), saved: describePixels(saved) })
     });
+
+    const pngSourceBytes = readFileSync(small.path);
+    const pngRaw = await saveRawBytes(page);
+    const pngRawBytes = Buffer.from(pngRaw.bytes || '', 'base64');
+    checks.push({
+        name: 'passthrough: the untouched PNG save bytes byte-equal the source file bytes',
+        ok: pngRaw.ok === true && pngRaw.type === 'image/png' && pngRawBytes.equals(pngSourceBytes),
+        detail: JSON.stringify({ type: pngRaw.type, savedBytes: pngRawBytes.length, sourceBytes: pngSourceBytes.length })
+    });
+
+    await setFilterAndWait(page, 'f-brightness', '30');
+    await setFilterAndWait(page, 'f-sharpen', '30');
+    const adjustedCanvas = await page.evaluateJson('window.__t.canvasPixelsBase64()');
+    checks.push({
+        name: 'adjusted: brightness at its 30 maximum plus sharpen 30 change the canvas from the source',
+        ok: !samePixels(adjustedCanvas, source),
+        detail: JSON.stringify({ source: describePixels(source), adjusted: describePixels(adjustedCanvas) })
+    });
+    const adjustedSaved = await saveDefaultPixels(page);
+    checks.push({
+        name: 'adjusted export: the saved PNG pixels byte-equal the canvas at the save moment',
+        ok: adjustedSaved.ok === true && adjustedSaved.type === 'image/png' && samePixels(adjustedSaved, adjustedCanvas),
+        detail: JSON.stringify({ canvas: describePixels(adjustedCanvas), saved: describePixels(adjustedSaved) })
+    });
+
+    await setFilterAndWait(page, 'f-brightness', '0');
+    await setFilterAndWait(page, 'f-sharpen', '0');
+    const roundTripCanvas = await page.evaluateJson('window.__t.canvasPixelsBase64()');
+    checks.push({
+        name: 'round-trip: returning brightness and sharpen to 0 restores the exact source canvas pixels',
+        ok: samePixels(roundTripCanvas, source),
+        detail: JSON.stringify({ source: describePixels(source), canvas: describePixels(roundTripCanvas) })
+    });
+    const roundTripSaved = await saveDefaultPixels(page);
+    checks.push({
+        name: 'round-trip: the saved PNG after returning to 0 byte-equals the decoded source pixels',
+        ok: roundTripSaved.ok === true && roundTripSaved.type === 'image/png' && samePixels(roundTripSaved, source),
+        detail: JSON.stringify({ source: describePixels(source), saved: describePixels(roundTripSaved) })
+    });
+
+    await page.evaluate(`(() => {
+        const box = document.getElementById('jpeg-after');
+        box.checked = true;
+        box.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+    })()`);
+    await page.waitFor('document.getElementById("statustext").textContent === "Done"', 60000);
+    await setFilterAndWait(page, 'jpeg_times', '1');
+    const crushRaw = await saveRawBytes(page);
+    const crushBytes = Buffer.from(crushRaw.bytes || '', 'base64');
+    checks.push({
+        name: 'crush on a PNG source: the save writes JPEG bytes',
+        ok: crushRaw.ok === true && crushRaw.type === 'image/jpeg' &&
+            crushBytes.length > 2 && crushBytes[0] === 0xff && crushBytes[1] === 0xd8,
+        detail: JSON.stringify({ type: crushRaw.type, savedBytes: crushBytes.length, magic: [crushBytes[0], crushBytes[1]] })
+    });
     await page.close();
 
     const alphaPage = await openInApp(browser, base);
@@ -248,6 +336,151 @@ export async function run({ browser, base, fixtures, scratch }) {
         ok: alphaSaved.ok === true && alphaSaved.type === 'image/png' && samePixels(alphaSaved, alphaSource),
         detail: JSON.stringify({ source: describePixels(alphaSource), saved: describePixels(alphaSaved) })
     });
+
+    const photo = fixtures[2];
+    await loadAndFinish(alphaPage, photo.path, photo.name);
+    const photoSourceBytes = readFileSync(photo.path);
+    const photoRaw = await saveRawBytes(alphaPage);
+    const photoRawBytes = Buffer.from(photoRaw.bytes || '', 'base64');
+    checks.push({
+        name: 'passthrough: the untouched JPEG save bytes byte-equal the source file bytes',
+        ok: photoRaw.ok === true && photoRaw.type === 'image/jpeg' && photoRawBytes.equals(photoSourceBytes),
+        detail: JSON.stringify({ type: photoRaw.type, savedBytes: photoRawBytes.length, sourceBytes: photoSourceBytes.length })
+    });
+
+    await setFilterAndWait(alphaPage, 'f-brightness', '30');
+    const jpegCanvas = await alphaPage.evaluateJson('window.__t.canvasPixelsBase64()');
+    const jpegSaved = await saveDefaultPixels(alphaPage);
+    const jpegRaw = await saveRawBytes(alphaPage);
+    const jpegBytes = Buffer.from(jpegRaw.bytes || '', 'base64');
+    checks.push({
+        name: 'jpeg adjusted: the save writes native-size JPEG bytes',
+        ok: jpegRaw.ok === true && jpegRaw.type === 'image/jpeg' &&
+            jpegBytes.length > 2 && jpegBytes[0] === 0xff && jpegBytes[1] === 0xd8 &&
+            jpegSaved.ok === true && jpegSaved.width === photo.width && jpegSaved.height === photo.height,
+        detail: JSON.stringify({ type: jpegRaw.type, savedBytes: jpegBytes.length, savedSize: [jpegSaved.width, jpegSaved.height], fixtureSize: [photo.width, photo.height] })
+    });
+    const ref0175 = await alphaPage.evaluateJson(`(async () => {
+        const canvas = document.getElementById('canvas');
+        const url = canvas.toDataURL('image/jpeg', 0.175);
+        const image = new Image();
+        await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = reject; image.src = url; });
+        const off = document.createElement('canvas');
+        off.width = canvas.width;
+        off.height = canvas.height;
+        off.getContext('2d').drawImage(image, 0, 0);
+        const data = off.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+        let binary = '';
+        const step = 0x8000;
+        for (let i = 0; i < data.length; i += step) {
+            binary += String.fromCharCode.apply(null, data.subarray(i, i + step));
+        }
+        return JSON.stringify({ width: canvas.width, height: canvas.height, bytes: btoa(binary) });
+    })()`);
+    const maeQ1 = rgbMeanAbsDiff(jpegSaved, jpegCanvas);
+    const mae0175 = rgbMeanAbsDiff(ref0175, jpegCanvas);
+    checks.push({
+        name: 'jpeg adjusted: the q1.0 encode stays far closer to the canvas than a q0.175 crush encode',
+        ok: maeQ1 <= 2 && maeQ1 * 2 <= mae0175,
+        detail: JSON.stringify({ maeQ1: Number(maeQ1.toFixed(3)), maeQ0175: Number(mae0175.toFixed(3)), limit: 2 })
+    });
+
+    await setFilterAndWait(alphaPage, 'f-brightness', '0');
+    const photoBackRaw = await saveRawBytes(alphaPage);
+    const photoBackBytes = Buffer.from(photoBackRaw.bytes || '', 'base64');
+    checks.push({
+        name: 'jpeg round-trip: returning brightness to 0 restores the exact source file bytes on save',
+        ok: photoBackRaw.ok === true && photoBackRaw.type === 'image/jpeg' && photoBackBytes.equals(photoSourceBytes),
+        detail: JSON.stringify({ type: photoBackRaw.type, savedBytes: photoBackBytes.length, sourceBytes: photoSourceBytes.length })
+    });
+
+    await alphaPage.evaluate(`(() => {
+        const box = document.getElementById('unlock-bulges');
+        box.checked = true;
+        box.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+    })()`);
+    await alphaPage.waitFor('document.getElementById("statustext").textContent === "Done"', 60000);
+    await alphaPage.evaluate(`document.getElementById('add-nub-btn').click()`);
+    await alphaPage.waitFor('document.getElementById("statustext").textContent === "Done"', 60000);
+    const bulgeZeroRaw = await saveRawBytes(alphaPage);
+    const bulgeZeroBytes = Buffer.from(bulgeZeroRaw.bytes || '', 'base64');
+    checks.push({
+        name: 'bulge at strength 0 with a point: the untouched JPEG save still passes the source bytes through',
+        ok: bulgeZeroRaw.ok === true && bulgeZeroRaw.type === 'image/jpeg' && bulgeZeroBytes.equals(photoSourceBytes),
+        detail: JSON.stringify({ type: bulgeZeroRaw.type, savedBytes: bulgeZeroBytes.length, sourceBytes: photoSourceBytes.length })
+    });
+
+    await setFilterAndWait(alphaPage, 'global-str', '0.8');
+    await setFilterAndWait(alphaPage, 'global-radius', '0.5');
+    const bulgeOnRaw = await saveRawBytes(alphaPage);
+    const bulgeOnBytes = Buffer.from(bulgeOnRaw.bytes || '', 'base64');
+    checks.push({
+        name: 'bulge at nonzero strength and radius: the save re-encodes instead of passing bytes through',
+        ok: bulgeOnRaw.ok === true && bulgeOnRaw.type === 'image/jpeg' && !bulgeOnBytes.equals(photoSourceBytes),
+        detail: JSON.stringify({ type: bulgeOnRaw.type, savedBytes: bulgeOnBytes.length, sourceBytes: photoSourceBytes.length })
+    });
+
+    const hostPage = await openInApp(browser, base);
+    const pngB64 = readFileSync(small.path).toString('base64');
+    const jpegB64 = photoSourceBytes.toString('base64');
+    await hostPage.evaluate(`(() => {
+        window.__fakeOpen = { dataUrl: 'data:image/png;base64,' + ${JSON.stringify(pngB64)}, name: 'small-800x600.png' };
+        window.__hostSaved = null;
+        window.fryerHost = {
+            available: true,
+            version: 1,
+            openImage: function () { return Promise.resolve(window.__fakeOpen); },
+            saveImage: function (args) { window.__hostSaved = args; return Promise.resolve({ path: 'C:\\\\out\\\\' + args.suggestedName }); }
+        };
+        document.getElementById('open-btn').click();
+        return true;
+    })()`);
+    await hostPage.waitFor('document.getElementById("statustext").textContent === "Done"', 60000);
+
+    async function hostSaveSummary() {
+        await hostPage.evaluate(`(() => { window.__hostSaved = null; window.__t.pressSave(); return true; })()`);
+        await hostPage.waitFor('window.__hostSaved !== null', 30000);
+        return hostPage.evaluateJson(`(() => {
+            const saved = window.__hostSaved || {};
+            const comma = (saved.dataUrl || '').indexOf(',');
+            const body = comma >= 0 ? saved.dataUrl.slice(comma + 1) : '';
+            let jpegMagic = false;
+            try { const head = atob(body.slice(0, 8)); jpegMagic = head.charCodeAt(0) === 0xff && head.charCodeAt(1) === 0xd8; } catch (ignored) { jpegMagic = false; }
+            return JSON.stringify({ mime: saved.mime || '', suggestedName: saved.suggestedName || '', body: body, jpegMagic: jpegMagic });
+        })()`);
+    }
+
+    const hostPng = await hostSaveSummary();
+    const hostPngBytes = Buffer.from(hostPng.body || '', 'base64');
+    checks.push({
+        name: 'host open: the untouched PNG save passes the host-supplied bytes through',
+        ok: hostPng.mime === 'image/png' && /\.png$/i.test(hostPng.suggestedName) && hostPngBytes.equals(readFileSync(small.path)),
+        detail: JSON.stringify({ mime: hostPng.mime, suggestedName: hostPng.suggestedName, savedBytes: hostPngBytes.length })
+    });
+
+    await hostPage.evaluate(`(() => {
+        window.__fakeOpen = { dataUrl: 'data:image/png;base64,' + ${JSON.stringify(jpegB64)}, name: 'misnamed.png' };
+        document.getElementById('open-btn').click();
+        return true;
+    })()`);
+    await hostPage.waitFor('document.getElementById("statustext").textContent === "Done"', 60000);
+    const hostJpeg = await hostSaveSummary();
+    const hostJpegBytes = Buffer.from(hostJpeg.body || '', 'base64');
+    checks.push({
+        name: 'host open misnamed JPEG-as-PNG: the untouched save keeps the JPEG bytes and the .jpg name',
+        ok: hostJpeg.mime === 'image/jpeg' && /\.jpg$/i.test(hostJpeg.suggestedName) && hostJpegBytes.equals(photoSourceBytes),
+        detail: JSON.stringify({ mime: hostJpeg.mime, suggestedName: hostJpeg.suggestedName, savedBytes: hostJpegBytes.length, sourceBytes: photoSourceBytes.length })
+    });
+
+    await setFilterAndWait(hostPage, 'f-brightness', '30');
+    const hostAdj = await hostSaveSummary();
+    checks.push({
+        name: 'host open misnamed JPEG-as-PNG adjusted: the save re-encodes as JPEG, not PNG',
+        ok: hostAdj.mime === 'image/jpeg' && /\.jpg$/i.test(hostAdj.suggestedName) && hostAdj.jpegMagic === true,
+        detail: JSON.stringify({ mime: hostAdj.mime, suggestedName: hostAdj.suggestedName, jpegMagic: hostAdj.jpegMagic })
+    });
+    await hostPage.close();
 
     const oversizePath = await makeOversizeFixture(browser, scratch);
     await loadAndFinish(alphaPage, small.path, small.name);

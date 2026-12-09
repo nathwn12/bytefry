@@ -228,6 +228,12 @@ export const PROBE = `(() => {
     return JSON.stringify({ ok: true, type: savedBlob.type, ...pixels });
   };
 
+  t.savedBytesBase64 = async function () {
+    if (!savedBlob) return JSON.stringify({ ok: false });
+    const bytes = new Uint8Array(await savedBlob.arrayBuffer());
+    return JSON.stringify({ ok: true, type: savedBlob.type, bytes: bytesToBase64(bytes) });
+  };
+
   t.savedSize = async function () {
     if (!savedBlob) return JSON.stringify({ ok: false });
     const bitmap = await createImageBitmap(savedBlob);
