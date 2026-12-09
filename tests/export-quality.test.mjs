@@ -26,6 +26,7 @@
  * No wall-clock assertion anywhere: renders are waited for on the status line,
  * and a save resolves through the app's own promise.
  */
+import { readFileSync } from 'node:fs';
 import { PROBE } from './lib/probe.mjs';
 
 const JPEG_PREFIX = 'data:image/jpeg;base64,/9j/';
@@ -158,6 +159,14 @@ async function saveThroughFallbackDefault(page) {
     };
 }
 
+async function saveRawBytes(page) {
+    return page.evaluateJson(`(async () => {
+        window.__t.armSave();
+        window.__t.pressSave();
+        return await window.__t.savedBytesBase64();
+    })()`);
+}
+
 export const name = 'export-quality';
 
 export async function run({ browser, base, fixtures }) {
@@ -170,14 +179,17 @@ export async function run({ browser, base, fixtures }) {
 
 
     const shipped = await saveThroughFallbackDefault(page);
+    const shippedRaw = await saveRawBytes(page);
+    const shippedBytes = Buffer.from(shippedRaw.bytes || '', 'base64');
+    const shippedSource = readFileSync(small.path);
     checks.push({
-        name: 'a default save writes that canvas as lossless PNG',
+        name: 'a default untouched save passes the source PNG bytes through unchanged',
         ok: shipped.payload.ok === true && shipped.payload.type === 'image/png' &&
-            shipped.askedType === 'image/png' && shipped.qualityAsked === null &&
+            shipped.askedType === 'none' && shipped.qualityAsked === 'none' &&
             isPng(shipped.payload.prefix) &&
-            shipped.payload.hash === shipped.pngReference.hash,
+            shippedRaw.ok === true && shippedBytes.equals(shippedSource),
         detail: JSON.stringify({ payload: shipped.payload, askedType: shipped.askedType,
-            png: shipped.pngReference })
+            savedBytes: shippedBytes.length, sourceBytes: shippedSource.length })
     });
     checks.push({
         name: 'that save is not a JPEG encode of the same canvas at 0.8 or 1.0',
@@ -187,13 +199,14 @@ export async function run({ browser, base, fixtures }) {
     });
 
 
-    await setControl(page, 'jpeg_quality', 0);
-    await page.evaluate(`(() => {
-        const format = document.getElementById('save-format');
-        format.value = 'jpeg';
-        format.dispatchEvent(new Event('change', { bubbles: true }));
+    await afterRender(page, `(() => {
+        const box = document.getElementById('jpeg-after');
+        box.checked = true;
+        box.dispatchEvent(new Event('change', { bubbles: true }));
         return true;
     })()`);
+    await setControl(page, 'jpeg_times', 1);
+    await setControl(page, 'jpeg_quality', 0);
 
     const zero = await saveThroughFallback(page, [0, 0.8, 1]);
     checks.push({
@@ -275,23 +288,40 @@ export async function run({ browser, base, fixtures }) {
             at1: one.references['1'], at08: one.references['0.8'] })
     });
 
+    await setControl(page, 'jpeg_times', 0);
     await setControl(page, 'jpeg_quality', 0);
-    await page.evaluate(`(() => {
-        const format = document.getElementById('save-format');
-        format.value = 'png';
-        format.dispatchEvent(new Event('change', { bubbles: true }));
+    const zeroReps = await saveThroughFallbackDefault(page);
+    const zeroRepsRaw = await saveRawBytes(page);
+    const zeroRepsBytes = Buffer.from(zeroRepsRaw.bytes || '', 'base64');
+    checks.push({
+        name: 'with a crush pass enabled but zero repetitions, the save passes the source bytes through whatever the quality slider says',
+        ok: zeroReps.payload.ok === true && zeroReps.payload.type === 'image/png' &&
+            zeroReps.askedType === 'none' && zeroReps.qualityAsked === 'none' &&
+            isPng(zeroReps.payload.prefix) &&
+            zeroRepsRaw.ok === true && zeroRepsBytes.equals(shippedSource),
+        detail: JSON.stringify({ payload: zeroReps.payload, askedType: zeroReps.askedType,
+            slider: 0, times: 0, savedBytes: zeroRepsBytes.length, sourceBytes: shippedSource.length })
+    });
+
+    await afterRender(page, `(() => {
+        const box = document.getElementById('jpeg-after');
+        box.checked = false;
+        box.dispatchEvent(new Event('change', { bubbles: true }));
         return true;
     })()`);
+    await setControl(page, 'jpeg_quality', 0);
 
     const fallback = await saveThroughFallbackDefault(page);
+    const fallbackRaw = await saveRawBytes(page);
+    const fallbackBytes = Buffer.from(fallbackRaw.bytes || '', 'base64');
     checks.push({
-        name: 'with PNG selected, the save writes PNG whatever the quality slider says',
+        name: 'with crush off, the save passes the source bytes through whatever the quality slider says',
         ok: fallback.payload.ok === true && fallback.payload.type === 'image/png' &&
-            fallback.askedType === 'image/png' && fallback.qualityAsked === null &&
+            fallback.askedType === 'none' && fallback.qualityAsked === 'none' &&
             isPng(fallback.payload.prefix) &&
-            fallback.payload.hash === fallback.pngReference.hash,
+            fallbackRaw.ok === true && fallbackBytes.equals(shippedSource),
         detail: JSON.stringify({ payload: fallback.payload, askedType: fallback.askedType,
-            slider: 0, png: fallback.pngReference })
+            slider: 0, savedBytes: fallbackBytes.length, sourceBytes: shippedSource.length })
     });
 
     await page.close();

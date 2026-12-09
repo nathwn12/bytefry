@@ -62,8 +62,7 @@
         jpegAfter: byId('jpeg-after'),
         jpegOpts: byId('jpeg_opts'),
         jpegTimes: byId('jpeg_times'),
-        jpegQuality: byId('jpeg_quality'),
-        saveFormat: byId('save-format')
+        jpegQuality: byId('jpeg_quality')
     };
 
     var ctx = el.canvas.getContext('2d');
@@ -87,8 +86,97 @@
         rendering: false,
         pending: false,
         token: 0,           // bumped to abandon an in-flight render
-        sourceName: ''
+        sourceName: '',
+        sourceBytes: null,
+        sourceMime: '',
+        sourceExt: '',
+        adoptToken: 0
     };
+
+    var pendingSource = null;
+
+    var MIME_FOR_EXT = {
+        png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', jfif: 'image/jpeg',
+        gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp',
+        tif: 'image/tiff', tiff: 'image/tiff'
+    };
+    var EXT_FOR_MIME = {
+        'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif',
+        'image/webp': '.webp', 'image/avif': '.avif', 'image/bmp': '.bmp',
+        'image/tiff': '.tiff', 'image/x-icon': '.ico'
+    };
+
+    function extOfName(name) {
+        var match = /\.([a-z0-9]+)$/i.exec(name || '');
+        return match ? '.' + match[1].toLowerCase() : '';
+    }
+
+    function sniffMime(bytes) {
+        if (!bytes || bytes.length < 12) return '';
+        if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png';
+        if (bytes[0] === 0xff && bytes[1] === 0xd8) return 'image/jpeg';
+        if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) return 'image/gif';
+        if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 &&
+            bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return 'image/webp';
+        if (bytes[0] === 0x42 && bytes[1] === 0x4d) return 'image/bmp';
+        if ((bytes[0] === 0x49 && bytes[1] === 0x49 && bytes[2] === 42 && bytes[3] === 0) ||
+            (bytes[0] === 0x4d && bytes[1] === 0x4d && bytes[2] === 0 && bytes[3] === 42)) return 'image/tiff';
+        if (bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) {
+            var brand = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]);
+            if (brand === 'avif' || brand === 'avis' || brand === 'mif1' || brand === 'msf1') return 'image/avif';
+        }
+        return '';
+    }
+
+    function commitSource(pending) {
+        state.sourceBytes = pending.bytes;
+        var sniffed = sniffMime(pending.bytes);
+        var explicit = pending.mime && pending.mime.toLowerCase() !== 'application/octet-stream'
+            ? pending.mime.toLowerCase() : '';
+        var nameExt = extOfName(pending.name);
+        var nameMime = MIME_FOR_EXT[nameExt.slice(1)] || '';
+        if (sniffed) {
+            state.sourceMime = sniffed;
+            state.sourceExt = (nameMime === sniffed && nameExt)
+                ? nameExt : (EXT_FOR_MIME[sniffed] || nameExt || '');
+        } else {
+            state.sourceMime = explicit || nameMime;
+            state.sourceExt = nameExt || EXT_FOR_MIME[state.sourceMime] || '';
+        }
+    }
+
+    function offerSource(bytes, mime, name, token) {
+        if (token !== state.loadToken || !bytes) return;
+        pendingSource = { bytes: bytes, mime: mime || '', name: name || '', token: token };
+        if (state.adoptToken === token) commitSource(pendingSource);
+    }
+
+    function bytesFromDataUrl(dataUrl) {
+        var comma = dataUrl.indexOf(',');
+        if (comma < 0) return null;
+        var head = dataUrl.slice(0, comma);
+        if (/;base64/i.test(head)) {
+            var binary = atob(dataUrl.slice(comma + 1));
+            var bytes = new Uint8Array(binary.length);
+            for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+            return bytes;
+        }
+        return new TextEncoder().encode(decodeURIComponent(dataUrl.slice(comma + 1)));
+    }
+
+    function mimeFromDataUrl(dataUrl) {
+        var match = /^data:([^;,]*)/i.exec(dataUrl || '');
+        return match ? match[1].toLowerCase() : '';
+    }
+
+    function dataUrlFromBytes(bytes, mime) {
+        var binary = '';
+        var step = 0x8000;
+        for (var i = 0; i < bytes.length; i += step) {
+            binary += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+        }
+        return 'data:' + mime + ';base64,' + btoa(binary);
+    }
 
 
     function setStatus(text, kind) {
@@ -174,7 +262,6 @@
     function syncPanels() {
         var bulgeOn = el.unlock.checked && state.loaded;
         var crushOn = state.loaded && (el.jpegBefore.checked || el.jpegAfter.checked);
-        var saveJpeg = state.loaded && el.saveFormat && el.saveFormat.value === 'jpeg';
 
         el.bulgeOpts.hidden = !el.unlock.checked;
         el.jpegOpts.hidden = !(el.jpegBefore.checked || el.jpegAfter.checked);
@@ -183,7 +270,7 @@
         el.radius.disabled = !bulgeOn;
         el.addNub.disabled = !bulgeOn;
         el.jpegTimes.disabled = !crushOn;
-        el.jpegQuality.disabled = !(crushOn || saveJpeg);
+        el.jpegQuality.disabled = !crushOn;
     }
 
 
@@ -713,11 +800,11 @@
         }).then(function (loaded) {
             if (token !== state.loadToken) return;
 
-            adoptImage(loaded, name);
+            adoptImage(loaded, name, token);
         });
     }
 
-    function adoptImage(loaded, name) {
+    function adoptImage(loaded, name, token) {
         var naturalWidth = loaded.naturalWidth || loaded.width;
         var naturalHeight = loaded.naturalHeight || loaded.height;
         if (!naturalWidth || !naturalHeight ||
@@ -767,6 +854,14 @@
             return;
         }
 
+        state.adoptToken = token || state.loadToken;
+        if (pendingSource && pendingSource.token === state.adoptToken) {
+            commitSource(pendingSource);
+        } else {
+            state.sourceBytes = null;
+            state.sourceExt = extOfName(name);
+            state.sourceMime = MIME_FOR_EXT[state.sourceExt.slice(1)] || '';
+        }
         state.loaded = true;
         state.previewing = false;
         state.previewPending = false;
@@ -830,6 +925,12 @@
 
         clearHostSource();
         loadSource(url, file.name);
+        var loadToken = state.loadToken;
+        if (file.arrayBuffer) {
+            file.arrayBuffer().then(function (buffer) {
+                offerSource(new Uint8Array(buffer), file.type || '', file.name || '', loadToken);
+            }).catch(function () { });
+        }
     }
 
     function openImage() {
@@ -843,6 +944,12 @@
                         return null;
                     }
                     loadSource(result.dataUrl, result.name);
+                    var hostBytes = null;
+                    try { hostBytes = bytesFromDataUrl(result.dataUrl); } catch (ignored) { hostBytes = null; }
+                    if (hostBytes) {
+                        offerSource(hostBytes, mimeFromDataUrl(result.dataUrl),
+                            result.name || '', state.loadToken);
+                    }
                     return null;
                 })
                 .catch(function (err) {
@@ -854,8 +961,20 @@
     }
 
 
-    function saveFormat() {
-        return el.saveFormat && el.saveFormat.value === 'jpeg' ? 'jpeg' : 'png';
+    function crushActive() {
+        var repetitions = parseInt(el.jpegTimes.value, 10);
+        return (el.jpegBefore.checked || el.jpegAfter.checked) &&
+            isFinite(repetitions) && repetitions >= 1;
+    }
+
+    function isUntouched() {
+        for (var i = 0; i < filterInputs.length; i++) {
+            if (parseFloat(filterInputs[i].value) !== 0) return false;
+        }
+        if (el.unlock.checked && state.nubs.length &&
+            parseFloat(el.strength.value) !== 0 &&
+            parseFloat(el.radius.value) !== 0) return false;
+        return true;
     }
 
     function sliderQuality() {
@@ -867,18 +986,36 @@
         if (!state.loaded) return;
         if (!requireFinalCanvas()) return;
 
-        var isJpeg = saveFormat() === 'jpeg';
-        var dataUrl = isJpeg
-            ? el.canvas.toDataURL('image/jpeg', sliderQuality())
-            : el.canvas.toDataURL('image/png');
-        var name = 'deepfried_' + Math.floor(Date.now()) + (isJpeg ? '.jpg' : '.png');
+        var mime;
+        var ext;
+        var dataUrl;
+        var passthroughBytes = null;
         var host = hostBridge();
+        if (crushActive()) {
+            mime = 'image/jpeg';
+            ext = '.jpg';
+            dataUrl = el.canvas.toDataURL('image/jpeg', sliderQuality());
+        } else if (isUntouched() && state.sourceBytes && state.sourceBytes.length) {
+            mime = state.sourceMime || 'image/png';
+            ext = state.sourceExt || EXT_FOR_MIME[mime] || '.png';
+            if (host) dataUrl = dataUrlFromBytes(state.sourceBytes, mime);
+            else passthroughBytes = state.sourceBytes;
+        } else if (state.sourceMime === 'image/jpeg') {
+            mime = 'image/jpeg';
+            ext = '.jpg';
+            dataUrl = el.canvas.toDataURL('image/jpeg', 1);
+        } else {
+            mime = 'image/png';
+            ext = '.png';
+            dataUrl = el.canvas.toDataURL('image/png');
+        }
+        var name = 'deepfried_' + Math.floor(Date.now()) + ext;
 
         if (host) {
             setStatus('Choose where to save…');
             host.saveImage({
                 dataUrl: dataUrl,
-                mime: isJpeg ? 'image/jpeg' : 'image/png',
+                mime: mime,
                 suggestedName: name,
                 title: 'Save deep-fried image'
             }).then(function (result) {
@@ -893,12 +1030,18 @@
             return;
         }
 
-        var comma = dataUrl.indexOf(',');
-        var binary = atob(dataUrl.slice(comma + 1));
-        var bytes = new Uint8Array(binary.length);
-        for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        var blob;
+        if (passthroughBytes) {
+            blob = new Blob([passthroughBytes], { type: mime });
+        } else {
+            var comma = dataUrl.indexOf(',');
+            var binary = atob(dataUrl.slice(comma + 1));
+            var bytes = new Uint8Array(binary.length);
+            for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+            blob = new Blob([bytes], { type: mime });
+        }
 
-        var url = URL.createObjectURL(new Blob([bytes], { type: isJpeg ? 'image/jpeg' : 'image/png' }));
+        var url = URL.createObjectURL(blob);
         var link = document.createElement('a');
         link.href = url;
         link.download = name;
@@ -1072,11 +1215,6 @@
             });
         });
 
-        if (el.saveFormat) {
-            el.saveFormat.addEventListener('change', function () {
-                syncPanels();
-            });
-        }
 
         el.unlock.addEventListener('change', function () {
             syncPanels();

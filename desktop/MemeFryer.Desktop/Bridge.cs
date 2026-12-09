@@ -419,6 +419,7 @@ internal sealed class Bridge
         try
         {
             var sourceBytes = await ReadCappedAsync(sourcePath).ConfigureAwait(true);
+            if (bytes.AsSpan().SequenceEqual(sourceBytes)) return bytes;
             byte[]? result = null;
             if (mime.Equals("image/png", StringComparison.OrdinalIgnoreCase))
                 result = AttachMetadataToPng(bytes, sourceBytes);
@@ -434,6 +435,13 @@ internal sealed class Bridge
         }
     }
 
+    private static string? PngTextKeyword(byte[] data)
+    {
+        var zero = data.AsSpan().IndexOf((byte)0);
+        if (zero <= 0) return null;
+        return Encoding.Latin1.GetString(data, 0, zero);
+    }
+
     private static byte[]? AttachMetadataToPng(byte[] output, byte[] source)
     {
         if (!IsPng(output)) return null;
@@ -441,6 +449,15 @@ internal sealed class Bridge
         var outputChunks = ParsePngChunks(output);
         if (outputChunks is null || outputChunks.Count == 0) return null;
         var present = new HashSet<string>(outputChunks.Select(c => c.Type));
+        var textKeywords = new HashSet<string>();
+        foreach (var chunk in outputChunks)
+        {
+            if (chunk.Type is "tEXt" or "zTXt" or "iTXt")
+            {
+                var keyword = PngTextKeyword(chunk.Data);
+                if (keyword is not null) textKeywords.Add(keyword);
+            }
+        }
         var colorChunks = new List<byte[]>();
         var otherChunks = new List<byte[]>();
         var dimensions = PngDimensions(output);
@@ -455,6 +472,12 @@ internal sealed class Bridge
                 var isText = chunk.Type is "tEXt" or "zTXt" or "iTXt";
                 if (!isSingleton && !isText) continue;
                 if (isSingleton && present.Contains(chunk.Type)) continue;
+                string? textKeyword = null;
+                if (isText)
+                {
+                    textKeyword = PngTextKeyword(chunk.Data);
+                    if (textKeyword is null || textKeywords.Contains(textKeyword)) continue;
+                }
                 if (!PngChunkCrcValid(source, chunk)) continue;
                 byte[] raw;
                 if (chunk.Type == "eXIf")
@@ -469,6 +492,7 @@ internal sealed class Bridge
                     raw = source.AsSpan(chunk.Start, chunk.TotalLength).ToArray();
                 }
                 if (isSingleton) present.Add(chunk.Type);
+                if (textKeyword is not null) textKeywords.Add(textKeyword);
                 otherChunks.Add(raw);
             }
         }

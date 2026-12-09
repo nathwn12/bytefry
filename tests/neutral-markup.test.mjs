@@ -80,17 +80,13 @@ export async function run({ browser, base, fixtures, appDir }) {
         detail: qualityTag
     });
 
-    const selectMatch = html.match(/<select\b[^>]*\bid="save-format"[^>]*>([\s\S]*?)<\/select>/);
-    const optionTags = selectMatch
-        ? [...selectMatch[1].matchAll(/<option\b[^>]*>/g)].map(match => match[0])
-        : [];
-    const pngOption = optionTags.find(tag => attr(tag, 'value') === 'png') || '';
-    const jpegOption = optionTags.find(tag => attr(tag, 'value') === 'jpeg') || '';
+    const header = html.match(/<header[\s\S]*?<\/header>/)?.[0] || '';
+    const headerButtonIds = [...header.matchAll(/<button\b[^>]*\bid="([^"]*)"/g)].map(match => match[1]);
     checks.push({
-        name: 'PNG is the preselected save format',
-        ok: pngOption !== '' && /\bselected\b/.test(pngOption) &&
-            jpegOption !== '' && !/\bselected\b/.test(jpegOption),
-        detail: JSON.stringify({ pngOption, jpegOption })
+        name: 'the header carries only the Open Copy Save Licence buttons and no format control',
+        ok: !/<select\b/.test(html) &&
+            JSON.stringify(headerButtonIds) === JSON.stringify(['open-btn', 'copy-btn', 'dl-btn', 'about-btn']),
+        detail: JSON.stringify({ headerButtonIds })
     });
 
     const photo = fixtures[1];
@@ -117,7 +113,7 @@ export async function run({ browser, base, fixtures, appDir }) {
         return await window.__t.savedSize();
     })()`);
     checks.push({
-        name: 'that fixture keeps its natural size in the saved PNG',
+        name: 'that fixture keeps its natural size in the saved passthrough PNG',
         ok: saved.ok === true && saved.type === 'image/png' &&
             saved.width === photo.width && saved.height === photo.height,
         detail: JSON.stringify({ fixture: { width: photo.width, height: photo.height }, saved })
