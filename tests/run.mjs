@@ -22,7 +22,7 @@ import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import { createHarness, testsRoot } from './lib/harness.mjs';
 
-const TESTS = ['drop-safety', 'load-parity', 'export-lock', 'export-failure', 'export-quality', 'bulge-radius', 'identity-path', 'neutral-markup'];
+const TESTS = ['drop-safety', 'load-parity', 'export-lock', 'export-failure', 'export-quality', 'bulge-radius', 'identity-path', 'neutral-markup', 'preview-proxy'];
 
 const only = process.argv[2];
 const selected = only ? TESTS.filter(name => name === only) : TESTS;
