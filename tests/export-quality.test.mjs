@@ -34,6 +34,12 @@ function isJpeg(prefix) {
     return String(prefix || '').startsWith(JPEG_PREFIX);
 }
 
+const PNG_PREFIX = 'data:image/png;base64,iVBOR';
+
+function isPng(prefix) {
+    return String(prefix || '').startsWith(PNG_PREFIX);
+}
+
 /* Counts completed renders: a processing phase followed by "Done". */
 const RENDER_WATCH = `(() => {
     if (window.__watch) return 'already installed';
@@ -128,6 +134,30 @@ async function saveThroughFallback(page, qualities) {
     };
 }
 
+async function saveThroughFallbackDefault(page) {
+    const saved = await page.evaluateJson(`(async () => {
+        window.__t.armSave();
+        window.__t.pressSave();
+        const payload = await window.__t.savedPayload();
+        const encodes = JSON.parse(window.__t.encodeList());
+        const last = encodes.length ? encodes[encodes.length - 1] : null;
+        return JSON.stringify({
+            payload: JSON.parse(payload),
+            askedType: last ? last[0] : 'none',
+            qualityAsked: last ? last[1] : 'none',
+            pngReference: JSON.parse(window.__t.canvasEncodePng()),
+            references: [0.8, 1].map(quality => window.__t.canvasEncode(quality)),
+            status: document.getElementById('statustext').textContent
+        });
+    })()`);
+
+    return {
+        ...saved,
+        references: Object.fromEntries(saved.references.map((entry, index) =>
+            [String([0.8, 1][index]), JSON.parse(entry)]))
+    };
+}
+
 export const name = 'export-quality';
 
 export async function run({ browser, base, fixtures }) {
@@ -139,32 +169,42 @@ export async function run({ browser, base, fixtures }) {
     await loadAndWait(page, small);
 
 
-    const shipped = await saveThroughFallback(page, [0.175, 0.8]);
+    const shipped = await saveThroughFallbackDefault(page);
     checks.push({
-        name: 'a save at the shipped 0.175 writes that canvas encoded at 0.175',
-        ok: shipped.payload.ok === true && shipped.payload.type === 'image/jpeg' &&
-            shipped.qualityAsked === 0.175 &&
-            shipped.payload.hash === shipped.references['0.175'].hash,
-        detail: JSON.stringify({ payload: shipped.payload, asked: shipped.qualityAsked,
-            at0175: shipped.references['0.175'] })
+        name: 'a default save writes that canvas as lossless PNG',
+        ok: shipped.payload.ok === true && shipped.payload.type === 'image/png' &&
+            shipped.askedType === 'image/png' && shipped.qualityAsked === null &&
+            isPng(shipped.payload.prefix) &&
+            shipped.payload.hash === shipped.pngReference.hash,
+        detail: JSON.stringify({ payload: shipped.payload, askedType: shipped.askedType,
+            png: shipped.pngReference })
     });
     checks.push({
-        name: 'that save is not the 0.8 encode of the same canvas',
-        ok: shipped.payload.hash !== shipped.references['0.8'].hash,
-        detail: `saved ${shipped.payload.hash}, 0.8 would be ${shipped.references['0.8'].hash}`
+        name: 'that save is not a JPEG encode of the same canvas at 0.8 or 1.0',
+        ok: shipped.payload.hash !== shipped.references['0.8'].hash &&
+            shipped.payload.hash !== shipped.references['1'].hash,
+        detail: `saved ${shipped.payload.hash}, 0.8 would be ${shipped.references['0.8'].hash}, 1.0 would be ${shipped.references['1'].hash}`
     });
 
 
     await setControl(page, 'jpeg_quality', 0);
+    await page.evaluate(`(() => {
+        const format = document.getElementById('save-format');
+        format.value = 'jpeg';
+        format.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+    })()`);
 
-    const zero = await saveThroughFallback(page, [0, 0.8]);
+    const zero = await saveThroughFallback(page, [0, 0.8, 1]);
     checks.push({
-        name: 'a quality slider at 0 writes that canvas encoded at 0, not at the 0.8 default',
-        ok: zero.payload.ok === true &&
+        name: 'an explicit JPEG save at quality 0 writes that canvas encoded at 0, not at the 0.8 or 1.0 defaults',
+        ok: zero.payload.ok === true && zero.payload.type === 'image/jpeg' &&
+            zero.qualityAsked === 0 &&
             zero.payload.hash === zero.references['0'].hash &&
-            zero.payload.hash !== zero.references['0.8'].hash,
+            zero.payload.hash !== zero.references['0.8'].hash &&
+            zero.payload.hash !== zero.references['1'].hash,
         detail: JSON.stringify({ payload: zero.payload, asked: zero.qualityAsked,
-            at0: zero.references['0'], at08: zero.references['0.8'] })
+            at0: zero.references['0'], at08: zero.references['0.8'], at1: zero.references['1'] })
     });
     checks.push({
         name: 'the saved quality-0 file is a real JPEG, smaller than the 0.8 encode of the same canvas',
@@ -176,7 +216,7 @@ export async function run({ browser, base, fixtures }) {
     });
     checks.push({
         name: 'the save still reports itself written',
-        ok: /^Exported /.test(zero.status),
+        ok: /^Exported .*\.jpg$/.test(zero.status),
         detail: `status "${zero.status}"`
     });
 
@@ -212,7 +252,7 @@ export async function run({ browser, base, fixtures }) {
     })()`);
 
     checks.push({
-        name: 'the native save receives the quality-0 payload of the same canvas',
+        name: 'the native JPEG save receives the quality-0 payload of the same canvas',
         ok: native.calls === 1 && nativePayload.mime === 'image/jpeg' && nativePayload.hasName &&
             isJpeg(nativePayload.saved.prefix) &&
             nativePayload.saved.hash === nativePayload.at0.hash &&
@@ -222,21 +262,36 @@ export async function run({ browser, base, fixtures }) {
 
 
     await page.evaluate(`(() => { delete window.fryerHost; return true; })()`);
-    await afterRender(page, `(() => {
-        const after = document.getElementById('jpeg-after');
-        after.checked = false;
-        after.dispatchEvent(new Event('change', { bubbles: true }));
+    await setControl(page, 'jpeg_quality', 1);
+
+    const one = await saveThroughFallback(page, [1, 0.8]);
+    checks.push({
+        name: 'an explicit JPEG save at quality 1 writes that canvas encoded at 1',
+        ok: one.payload.ok === true && one.payload.type === 'image/jpeg' &&
+            one.qualityAsked === 1 &&
+            one.payload.hash === one.references['1'].hash &&
+            one.payload.hash !== one.references['0.8'].hash,
+        detail: JSON.stringify({ payload: one.payload, asked: one.qualityAsked,
+            at1: one.references['1'], at08: one.references['0.8'] })
+    });
+
+    await setControl(page, 'jpeg_quality', 0);
+    await page.evaluate(`(() => {
+        const format = document.getElementById('save-format');
+        format.value = 'png';
+        format.dispatchEvent(new Event('change', { bubbles: true }));
         return true;
     })()`);
 
-    const fallback = await saveThroughFallback(page, [0.8, 0]);
+    const fallback = await saveThroughFallbackDefault(page);
     checks.push({
-        name: 'with the after-filters pass off, the save writes the 0.8 encode whatever the slider says',
-        ok: fallback.payload.ok === true && fallback.qualityAsked === 0.8 &&
-            fallback.payload.hash === fallback.references['0.8'].hash &&
-            fallback.payload.hash !== fallback.references['0'].hash,
-        detail: JSON.stringify({ payload: fallback.payload, asked: fallback.qualityAsked,
-            slider: 0, at08: fallback.references['0.8'] })
+        name: 'with PNG selected, the save writes PNG whatever the quality slider says',
+        ok: fallback.payload.ok === true && fallback.payload.type === 'image/png' &&
+            fallback.askedType === 'image/png' && fallback.qualityAsked === null &&
+            isPng(fallback.payload.prefix) &&
+            fallback.payload.hash === fallback.pngReference.hash,
+        detail: JSON.stringify({ payload: fallback.payload, askedType: fallback.askedType,
+            slider: 0, png: fallback.pngReference })
     });
 
     await page.close();

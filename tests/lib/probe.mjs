@@ -82,16 +82,18 @@ export const PROBE = `(() => {
       row = [type || 'image/png', quality === undefined ? null : quality, 0];
       encodes.push(row);
     }
-    /* Injection is not limited to the displayed canvas: the app also
-     * serializes the pristine source on an offscreen copy, and a failure
-     * there has to be reported as an adoption failure. */
-    if (failNextEncode) {
-      failNextEncode = false;
-      throw new Error('the encoder failed');
-    }
     const url = realToDataURL.apply(this, arguments);
     if (row) row[2] = url.length;
     return url;
+  };
+  const realToBlob = HTMLCanvasElement.prototype.toBlob;
+  HTMLCanvasElement.prototype.toBlob = function (callback) {
+    if (failNextEncode) {
+      failNextEncode = false;
+      queueMicrotask(() => callback(null));
+      return;
+    }
+    return realToBlob.apply(this, arguments);
   };
   t.armEncodes = function () { encodes.length = 0; return true; };
   t.encodeCount = function () { return encodes.length; };
@@ -111,7 +113,7 @@ export const PROBE = `(() => {
   let savedBlob = null;
   const realCreateObjectURL = URL.createObjectURL;
   URL.createObjectURL = function (blob) {
-    if (saveArmed && blob && blob.type === 'image/jpeg') savedBlob = blob;
+    if (saveArmed && blob && String(blob.type || '').startsWith('image/')) savedBlob = blob;
     return realCreateObjectURL.apply(URL, arguments);
   };
   const realAnchorClick = HTMLAnchorElement.prototype.click;
@@ -139,6 +141,12 @@ export const PROBE = `(() => {
    * payload is compared against, taken from one canvas at one instant. */
   t.canvasEncode = function (quality) {
     const url = realToDataURL.call(canvasEl, 'image/jpeg', quality);
+    const base64 = base64Of(url);
+    return JSON.stringify({ bytes: base64.length, hash: hashText(base64) });
+  };
+
+  t.canvasEncodePng = function () {
+    const url = realToDataURL.call(canvasEl, 'image/png');
     const base64 = base64Of(url);
     return JSON.stringify({ bytes: base64.length, hash: hashText(base64) });
   };
@@ -176,6 +184,56 @@ export const PROBE = `(() => {
       reader.onerror = () => resolve(JSON.stringify({ ok: false, error: 'the saved blob could not be read' }));
       reader.readAsDataURL(blob);
     });
+  };
+
+  function bytesToBase64(bytes) {
+    let binary = '';
+    const step = 0x8000;
+    for (let i = 0; i < bytes.length; i += step) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+    }
+    return btoa(binary);
+  }
+
+  function pixelsOfBitmap(bitmap) {
+    const copy = document.createElement('canvas');
+    copy.width = bitmap.naturalWidth || bitmap.width;
+    copy.height = bitmap.naturalHeight || bitmap.height;
+    const context = copy.getContext('2d');
+    context.drawImage(bitmap, 0, 0);
+    const pixels = context.getImageData(0, 0, copy.width, copy.height).data;
+    return { width: copy.width, height: copy.height, bytes: bytesToBase64(pixels) };
+  }
+
+  t.canvasPixelsBase64 = function () {
+    const pixels = canvasEl.getContext('2d').getImageData(0, 0, canvasEl.width, canvasEl.height).data;
+    return JSON.stringify({ width: canvasEl.width, height: canvasEl.height, bytes: bytesToBase64(pixels) });
+  };
+
+  t.sourcePixelsBase64 = async function (url) {
+    const image = new Image();
+    await new Promise(function (resolve, reject) {
+      image.onload = resolve;
+      image.onerror = function () { reject(new Error('the source image could not be decoded')); };
+      image.src = url;
+    });
+    return JSON.stringify(pixelsOfBitmap(image));
+  };
+
+  t.savedPixelsBase64 = async function () {
+    if (!savedBlob) return JSON.stringify({ ok: false });
+    const bitmap = await createImageBitmap(savedBlob);
+    const pixels = pixelsOfBitmap(bitmap);
+    if (typeof bitmap.close === 'function') bitmap.close();
+    return JSON.stringify({ ok: true, type: savedBlob.type, ...pixels });
+  };
+
+  t.savedSize = async function () {
+    if (!savedBlob) return JSON.stringify({ ok: false });
+    const bitmap = await createImageBitmap(savedBlob);
+    const size = { ok: true, type: savedBlob.type, width: bitmap.width, height: bitmap.height };
+    if (typeof bitmap.close === 'function') bitmap.close();
+    return JSON.stringify(size);
   };
 
   /* CamanJS construction is the other way an adoption can fail after the canvas

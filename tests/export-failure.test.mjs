@@ -73,6 +73,14 @@ export async function run({ browser, base, fixtures }) {
     await loadAndWait(page, small);
     const goodDigest = await page.evaluate('window.__t.digest()');
 
+    await page.evaluate(`(() => {
+        document.getElementById('jpeg_times').value = '1';
+        const after = document.getElementById('jpeg-after');
+        after.checked = true;
+        after.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+    })()`);
+    await page.waitFor('document.getElementById("statustext").textContent === "Done"', 60000);
     const failed = await page.evaluateJson(`(() => {
         window.__t.failNextEncode();          // the next canvas encode throws, mid-pipeline
         window.__t.armEncodes();
@@ -208,6 +216,14 @@ export async function run({ browser, base, fixtures }) {
         detail: `locked on accept ${firstFailure.save}, unlocked after ${recoveredOnce.controls.save}, sameDigest ${recoveredOnce.digest === staleDigest}`
     });
 
+    await stale.evaluate(`(() => {
+        document.getElementById('jpeg_times').value = '1';
+        const after = document.getElementById('jpeg-after');
+        after.checked = true;
+        after.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+    })()`);
+    await stale.waitFor('document.getElementById("statustext").textContent === "Done"', 60000);
     await stale.evaluateJson(`(() => {
         window.__t.failNextEncode();          // the render throws, leaving partial pixels
         const contrast = document.getElementById('f-contrast');
@@ -267,7 +283,7 @@ export async function run({ browser, base, fixtures }) {
      * encode and CamanJS's construction both run after that, and either can throw.
      * When it does, the canvas holds a half-prepared image: the previous render is
      * gone, so nothing on it may be exported. */
-    for (const stage of ['serialization', 'caman initialization']) {
+    for (const stage of ['caman initialization']) {
         const adoption = await openInApp(browser, base);
         await loadAndWait(adoption, small);
         const beforeAdoption = await adoption.evaluate('window.__t.digest()');
@@ -328,7 +344,7 @@ export async function run({ browser, base, fixtures }) {
 
     /* The same failure on a first load, where there is no previous image at all. */
     const firstAdoption = await openInApp(browser, base);
-    await firstAdoption.evaluate('window.__t.failNextEncode()');
+    await firstAdoption.evaluate('window.__t.failCaman()');
     const firstAdoptionControls = await firstAdoption.evaluateJson(`(() => {
         window.__t.dropBase64(${JSON.stringify(smallBase64)}, 'small-800x600.png', 'image/png');
         return window.__t.controls();

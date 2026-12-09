@@ -21,6 +21,7 @@ internal static class BridgeScript
               openImage: async () => { throw new Error('fryerHost: no desktop host'); },
               saveImage: async () => { throw new Error('fryerHost: no desktop host'); },
               copyImage: async () => { throw new Error('fryerHost: no desktop host'); },
+              clearSource: async () => { throw new Error('fryerHost: no desktop host'); },
             });
             announce();
             return;
@@ -58,6 +59,7 @@ internal static class BridgeScript
             openImage: (args) => call('openImage', args),
             saveImage: (args) => call('saveImage', args),
             copyImage: (args) => call('copyImage', args),
+            clearSource: (args) => call('clearSource', args),
           });
 
           announce();

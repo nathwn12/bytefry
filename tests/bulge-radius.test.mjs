@@ -128,6 +128,12 @@ export async function run({ browser, base, fixtures }) {
 
     /* Bulge on, one point at the centre, the shipped strength and radius. */
     const loaded = await page.evaluateJson(`(() => {
+        const strength = document.getElementById('global-str');
+        const radius = document.getElementById('global-radius');
+        strength.value = '0.7';
+        radius.value = '0.2';
+        strength.dispatchEvent(new Event('input', { bubbles: true }));
+        radius.dispatchEvent(new Event('input', { bubbles: true }));
         const unlock = document.getElementById('unlock-bulges');
         unlock.checked = true;
         unlock.dispatchEvent(new Event('change', { bubbles: true }));
@@ -198,6 +204,56 @@ export async function run({ browser, base, fixtures }) {
         name: 'the same bulge renders the same pixels at a different display size',
         ok: atHalfSize.digest === atLoadSize.digest,
         detail: `${JSON.stringify(loaded)}: load ${atLoadSize.digest} vs half ${atHalfSize.digest}`
+    });
+
+    const cyclesBeforeDrag = await page.evaluate('window.__watch.cycles');
+    await page.evaluateJson(`(() => {
+        const nub = document.querySelector('.nub');
+        const canvas = document.getElementById('canvas');
+        const rect = canvas.getBoundingClientRect();
+        const startX = rect.left + rect.width / 2;
+        const startY = rect.top + rect.height / 2;
+        const moveX = rect.left + rect.width * 0.62;
+        nub.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 7, button: 0, bubbles: true, clientX: startX, clientY: startY }));
+        nub.dispatchEvent(new PointerEvent('pointermove', { pointerId: 7, bubbles: true, clientX: moveX, clientY: startY }));
+        nub.dispatchEvent(new PointerEvent('pointerup', { pointerId: 7, bubbles: true, clientX: moveX, clientY: startY }));
+        return JSON.stringify({ placed: !!nub });
+    })()`);
+    await page.waitFor(`window.__watch.cycles > ${cyclesBeforeDrag}`, 120000);
+    await page.evaluate(`(async () => {
+        for (let i = 0; i < 5; i++) {
+            await new Promise(resolve => requestAnimationFrame(resolve));
+        }
+        return true;
+    })()`);
+    const afterDrag = await page.evaluateJson(`JSON.stringify({
+        status: document.getElementById('statustext').textContent,
+        save: document.getElementById('dl-btn').disabled
+    })`);
+    const afterDragDigest = await page.evaluate(PIXEL_DIGEST);
+
+    await nextRender(page, `(() => {
+        const radius = document.getElementById('global-radius');
+        radius.value = radius.value;
+        radius.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+    })()`);
+    const expectedDigest = await page.evaluate(PIXEL_DIGEST);
+
+    checks.push({
+        name: 'pointerup cancels the queued preview: the finished render ends Done',
+        ok: afterDrag.status === 'Done',
+        detail: `status "${afterDrag.status}"`
+    });
+    checks.push({
+        name: 'pointerup cancels the queued preview: export stays enabled',
+        ok: afterDrag.save === false,
+        detail: `save disabled: ${afterDrag.save}, status "${afterDrag.status}"`
+    });
+    checks.push({
+        name: 'pointerup leaves the moved bulge render on the canvas',
+        ok: afterDragDigest === expectedDigest && afterDragDigest !== atLoadSize.digest,
+        detail: `after drag ${afterDragDigest}, clean render ${expectedDigest}, centre bulge ${atLoadSize.digest}`
     });
 
     await page.close();

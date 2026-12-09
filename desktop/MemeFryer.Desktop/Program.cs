@@ -4,11 +4,15 @@ namespace MemeFryer.Desktop;
 
 internal static class Program
 {
+    private static void WriteUsage(TextWriter writer)
+    {
+        writer.WriteLine("Bytefry.exe [--selfcheck <report.json>]");
+        writer.WriteLine("  --selfcheck  run the host off-screen, write a JSON report, exit 0 on pass");
+    }
+
     [STAThread]
     private static int Main(string[] args)
     {
-        ApplicationConfiguration.Initialize();
-
         string? selfCheckReport = null;
         for (var i = 0; i < args.Length; i++)
         {
@@ -21,19 +25,40 @@ internal static class Program
                     return 64;
                 }
 
+                var value = args[i + 1];
+                if (string.IsNullOrWhiteSpace(value) || value.StartsWith('-'))
+                {
+                    WriteUsage(Console.Error);
+                    return 64;
+                }
+
                 selfCheckReport = args[++i];
             }
             else if (arg.StartsWith("--selfcheck=", StringComparison.Ordinal))
             {
-                selfCheckReport = arg["--selfcheck=".Length..];
+                var value = arg["--selfcheck=".Length..];
+                if (string.IsNullOrWhiteSpace(value) || value.StartsWith('-'))
+                {
+                    WriteUsage(Console.Error);
+                    return 64;
+                }
+
+                selfCheckReport = value;
             }
             else if (arg is "--help" or "-h" or "/?")
             {
-                Console.Out.WriteLine("Bytefry.exe [--selfcheck <report.json>]");
-                Console.Out.WriteLine("  --selfcheck  run the host off-screen, write a JSON report, exit 0 on pass");
+                WriteUsage(Console.Out);
                 return 0;
             }
+            else
+            {
+                Console.Error.WriteLine($"unknown argument: {arg}");
+                WriteUsage(Console.Error);
+                return 64;
+            }
         }
+
+        ApplicationConfiguration.Initialize();
 
         string appDir;
         try
