@@ -1,21 +1,4 @@
 #!/usr/bin/env node
-/**
- * Every window-free check for the desktop host, in one command.
- *
- * Runs, and fails on any red result:
- *   1. the C# suite (desktop/tests): app-folder resolution, the bridge host, the report writer,
- *      the injected script in Node against a fake chrome.webview, packaging invariants, and the
- *      host's command line (argument and app-bundle failures happen before any window exists);
- *   2. the self-check report gate (desktop/selfcheck-report.mjs) against fabricated reports, so a
- *      weakened gate turns this red.
- *
- * Nothing here creates a window. The off-screen `--selfcheck` route is NOT run by this script: it
- * needs a real window for WebView2 to compose, so it is opt-in through build.mjs --verify.
- *
- * Example:
- *   node desktop/test.mjs
- *   node desktop/test.mjs --configuration Release
- */
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -76,7 +59,6 @@ function main() {
   }
 
   try {
-    // 1. C# suite -------------------------------------------------------------
     heading('C# suite');
     const tests = join(desktopDir, 'tests', 'MemeFryer.Desktop.Tests');
     const result = spawnSync(
@@ -88,7 +70,6 @@ function main() {
     else if (result.status !== 0) fail(`dotnet run ${tests} exited ${result.status}`);
     else ok('C# suite');
 
-    // 2. report gate ----------------------------------------------------------
     heading('self-check report gate');
 
     const good = writeReport({

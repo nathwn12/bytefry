@@ -7,18 +7,7 @@
  * contributors, GNU General Public License version 3 only (GPL-3.0-only: the
  * upstream grant names no later version).
  *
- * Modified 2026-11-16 for the desktop build:
- *   - jQuery, jQuery UI, rangeslider and the website shell are gone; the
- *     interface is plain DOM. The working pipeline is unchanged.
- *   - The app talks to the native host through window.fryerHost (open, save,
- *     copy) and falls back to file input / download when it is absent.
- * See ATTRIBUTION.md for the itemised list of changes.
- *
- * Pipeline, in the original order:
- *   1. optional JPEG crush before the filters
- *   2. bulge pinching (glfx) applied to the crushed pixels
- *   3. CamanJS filters (brightness, contrast, sharpen, saturation, noise)
- *   4. optional JPEG crush after the filters
+ * See ATTRIBUTION.md and LICENSE in this folder.
  */
 
 (function () {
@@ -78,18 +67,18 @@
     var values = {};
 
     var state = {
-        image: null,        // original_img: the decoded source, at natural size
+        image: null,
         cam: null,
         nubs: [],
         loaded: false,
-        loading: false,     // a file was accepted and is still being decoded
-        loadToken: 0,       // bumped to abandon a load that a newer file replaced
-        hasRendered: false, // the canvas holds a completed render
-        previewing: false,  // dragging or nudging: the canvas holds a raw preview
-        previewPending: false, // a preview was asked for while a render was running
+        loading: false,
+        loadToken: 0,
+        hasRendered: false,
+        previewing: false,
+        previewPending: false,
         rendering: false,
         pending: false,
-        token: 0,           // bumped to abandon an in-flight render
+        token: 0,
         sourceName: '',
         sourceBytes: null,
         sourceMime: '',
@@ -375,7 +364,7 @@
             disableBulge(err);
         } finally {
             if (texture && typeof texture.destroy === 'function') {
-                try { texture.destroy(); } catch (ignored) { /* texture already gone */ }
+                try { texture.destroy(); } catch (ignored) {   }
             }
         }
     }
@@ -603,7 +592,7 @@
         node.addEventListener('pointerdown', function (event) {
             if (event.button !== 0) return;
             event.preventDefault();
-            try { node.setPointerCapture(event.pointerId); } catch (ignored) { /* no capture */ }
+            try { node.setPointerCapture(event.pointerId); } catch (ignored) {   }
             drag = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
             node.focus();
         });
@@ -630,7 +619,7 @@
             drag = null;
             cancelQueuedPreview();
             if (moved) requestRender();
-            else removeNub(nub);          // a plain click deletes the point
+            else removeNub(nub);
         });
 
         node.addEventListener('pointercancel', function () {
@@ -841,9 +830,6 @@
             return;
         }
 
-        /* The adopted image stays "loading" until its render actually starts.
-         * Caman calls back asynchronously; clearing loading in adoptImage left
-         * a gap where the canvas was rejected as "Nothing to export yet". */
         cancelQueuedPreview();
         state.loading = false;
         state.rendering = true;
@@ -1072,7 +1058,7 @@
         lastObjectUrl = null;
         try {
             URL.revokeObjectURL(url);
-        } catch (ignored) { /* nothing left to release */ }
+        } catch (ignored) {   }
     }
 
     function loadFile(file) {

@@ -1,29 +1,4 @@
 #!/usr/bin/env node
-/**
- * Builds the Bytefry Windows desktop host and bundles the web app beside it.
- *
- * Publishes desktop/MemeFryer.Desktop and copies app/ (a sibling of desktop/) into the
- * output so the folder is self-contained: Bytefry.exe + app/. Nothing is published,
- * installed or signed.
- *
- * Options:
- *   --configuration <Debug|Release>   default Release
- *   --runtime <win-x64|win-arm64>     default win-x64
- *   --framework-dependent             needs the .NET 10 Desktop Runtime; small exe
- *   --no-single-file                  plain folder layout instead of one exe
- *   --installer                       compile the Inno Setup 6 installer
- *   --release                         every release asset: the installer, a portable zip and a
- *                                     source zip of the current commit (needs a clean worktree)
- *   --allow-missing-app               build the host shell without app/index.html
- *   --verify                          off-screen self-check against the built exe
- *   --out-root <dir>                  default desktop/dist
- *
- * Example:
- *   node desktop/build.mjs
- *   node desktop/build.mjs --framework-dependent --configuration Debug
- *   node desktop/build.mjs --installer
- *   node desktop/build.mjs --release
- */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -162,7 +137,6 @@ function capture(command, args, cwd) {
   return { status: result.status, stdout: (result.stdout ?? '').trim() };
 }
 
-/** Runs git against the repository this script lives in, whatever the caller's directory is. */
 function git(args) {
   const result = spawnSync('git', args, {
     cwd: repoRoot,
@@ -178,7 +152,6 @@ function git(args) {
   return (result.stdout ?? '').trim();
 }
 
-/** Best effort, for BUILD-INFO: a build is not a release and must not need git. */
 function gitStamp() {
   const head = capture('git', ['rev-parse', '--short', 'HEAD'], repoRoot);
   if (head.status !== 0 || !head.stdout) return 'unknown';
@@ -191,7 +164,6 @@ function sha256(file) {
   return createHash('sha256').update(readFileSync(file)).digest('hex');
 }
 
-/** The archive's entry list, as Windows' bsdtar reports it. */
 function zipEntries(file) {
   const result = spawnSync('tar.exe', ['-tf', file], {
     encoding: 'utf8',
@@ -205,7 +177,6 @@ function zipEntries(file) {
   return (result.stdout ?? '').split(/\r?\n/).filter((entry) => entry.length > 0);
 }
 
-/** An entry that escapes the archive's root, or lands outside the roots we packed, is a bad asset. */
 function assertZipRoots(label, entries, roots) {
   for (const entry of entries) {
     if (entry.includes('\\')) fail(`${label} has a backslash in an entry: ${entry}`);
@@ -235,7 +206,6 @@ function buildPortableZip({ portable, file }) {
     if (!entries.includes(required)) fail(`the portable zip is missing ${required}`);
   }
 
-  // A listing proves the names, not the bytes: unpack it and compare what came back out.
   const proof = join(desktopDir, 'obj', 'release-check');
   rmSync(proof, { recursive: true, force: true });
   mkdirSync(proof, { recursive: true });
@@ -309,7 +279,6 @@ function directoryBytes(dir) {
   return { bytes, files };
 }
 
-/** The PE header's Machine field, read the same way Windows reads it. */
 function exeMachine(path) {
   const buffer = readFileSync(path).subarray(0, 4096);
   if (buffer.length < 0x40) fail(`file is too small to be a PE image: ${path}`);
@@ -320,7 +289,6 @@ function exeMachine(path) {
 }
 
 function webView2Version() {
-  // Best effort: this field only describes the machine that produced the build.
   const keys = capture('reg', [
     'query',
     'HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients',
@@ -384,15 +352,12 @@ function main() {
   const options = parseArgs(process.argv.slice(2));
   const portable = join(options.outRoot, 'portable');
   const releaseDir = join(options.outRoot, 'release');
-  // --release compiles the installer into the folder it hands over, so one folder is the release.
   const installerOut = options.release ? releaseDir : join(options.outRoot, 'installer');
 
   if (!existsSync(project)) fail(`project file missing: ${project}`);
   if (!existsSync(iconFile)) fail(`icon missing: ${iconFile}`);
   if (!existsSync(noticeFile)) fail(`licence notice missing: ${noticeFile}`);
 
-  // A source zip is only the tree that was built if nothing is uncommitted, so ask before the
-  // publish rather than after 48 MB of work.
   let releaseCommit = null;
   if (options.release) {
     const dirty = git(['status', '--porcelain']);
@@ -458,7 +423,6 @@ function main() {
   if (appReady) {
     step('bundling app/ -> app/');
     const appDest = join(stage, 'app');
-    // The old copy was a mirror: stale files in the destination had to go.
     rmSync(appDest, { recursive: true, force: true });
     cpSync(appSrc, appDest, { recursive: true });
     if (!existsSync(join(appDest, 'index.html'))) {
@@ -466,9 +430,6 @@ function main() {
     }
   }
 
-  // The GPL text and the vendored-library notices arrive with app/. The host's own notice — its
-  // licence and the components compiled into the exe — has to travel with the bundle too, or a
-  // distributable ships a binary whose dependencies are never named.
   step('bundling NOTICE.md -> NOTICE.md');
   copyFileSync(noticeFile, join(stage, 'NOTICE.md'));
 
@@ -509,8 +470,6 @@ function main() {
   note(`Bytefry.exe: ${(statSync(exe).size / 1024 / 1024).toFixed(1)} MB`);
   note(`portable total: ${(total.bytes / 1024 / 1024).toFixed(1)} MB`);
 
-  // The published PE machine must match the requested runtime: a wrong runtime pack or a stale bin
-  // directory is otherwise invisible until the exe refuses to start on the target.
   const expectedMachine = { 'win-x64': 0x8664, 'win-arm64': 0xaa64 }[options.runtime];
   const machine = exeMachine(exe);
   if (machine !== expectedMachine) {
@@ -531,7 +490,6 @@ function main() {
     mkdirSync(installerOut, { recursive: true });
     const iss = join(desktopDir, 'installer', 'MemeFryer.iss');
 
-    // The installer's architecture restriction must follow the payload, never a fixed x64 default.
     const innoArchitecture = { 'win-x64': 'x64compatible', 'win-arm64': 'arm64' }[options.runtime];
     note(`installer architecture: ${innoArchitecture}`);
 
@@ -558,9 +516,6 @@ function main() {
     if (!options.release) note(`${setup.name} (${(statSync(setupAsset).size / 1024 / 1024).toFixed(1)} MB)`);
   }
 
-  //
-  // One command, three files, each checked by what it actually contains: the installer, a portable
-  // zip whose entries sit at the archive root, and a source zip of the exact commit built here.
   if (options.release) {
     const portableTag = options.runtime === 'win-x64' ? 'x64' : 'arm64';
     const portableZip = join(releaseDir, `Bytefry-${version}-portable-${portableTag}.zip`);
@@ -585,11 +540,6 @@ function main() {
   console.log('');
   console.log(`build ok: ${portable}`);
 
-  //
-  // The host needs a real window for WebView2 to compose, so this check parks one outside every
-  // monitor and never activates it: nothing is visible and no focus is taken, but it is off-screen,
-  // not headless. It is opt-in, and a green exit code alone is not proof: the report must exist,
-  // parse and pass.
   if (options.verify) {
     if (!appReady) fail('--verify needs app/index.html; there is nothing for the host to load.');
 

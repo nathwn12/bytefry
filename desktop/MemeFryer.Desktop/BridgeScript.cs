@@ -1,9 +1,5 @@
 namespace MemeFryer.Desktop;
 
-/// <summary>
-/// The JS half of the host bridge, injected before any page script runs.
-/// Version 1 of the contract; the surface is documented in desktop/README.md.
-/// </summary>
 internal static class BridgeScript
 {
     internal const string Source = """

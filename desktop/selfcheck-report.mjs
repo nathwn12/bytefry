@@ -1,10 +1,3 @@
-/**
- * One authority for "did the off-screen self-check actually pass?".
- *
- * A green process exit code is not evidence on its own: the run must also have written a report
- * that parses and says passed=true with every check ok. build.mjs uses this, and desktop/test.mjs
- * exercises it against fabricated reports so a weakened gate goes red.
- */
 import { existsSync, readFileSync } from 'node:fs';
 
 export class SelfCheckError extends Error {}

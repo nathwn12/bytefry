@@ -10,11 +10,6 @@ using System.Text.Json.Nodes;
 
 namespace MemeFryer.Desktop;
 
-/// <summary>
-/// Host half of the bridge: one request in (<c>{id, command, args}</c>), one reply out
-/// (<c>{id, ok, result|error}</c>). Every file the app reads or writes passes a dialog unless the
-/// app names an explicit path, which is what the app's own self-test and batch export use.
-/// </summary>
 internal sealed class Bridge
 {
     private const long MaxOpenFileBytes = 64L * 1024 * 1024;
@@ -47,12 +42,6 @@ internal sealed class Bridge
         _confirmReplace = confirmReplace ?? (path => AskToReplace(owner, path));
     }
 
-    /// <summary>
-    /// The replacement confirmation. It is asked here, after the destination has been read, rather than
-    /// left to the Save dialog's own prompt: the dialog asks before this code has seen the file, so its
-    /// yes could not be tied to the file that is actually there. Default is no — a dismissed dialog
-    /// must not replace anything.
-    /// </summary>
     private static bool AskToReplace(IWin32Window owner, string path) =>
         MessageBox.Show(
             owner,
@@ -62,7 +51,6 @@ internal sealed class Bridge
             MessageBoxIcon.Warning,
             MessageBoxDefaultButton.Button2) == DialogResult.Yes;
 
-    /// <summary>Returns the reply JSON, or null when the message is not a bridge request.</summary>
     internal async Task<string?> HandleAsync(string json)
     {
         JsonObject? message;
@@ -194,13 +182,6 @@ internal sealed class Bridge
         return await SaveToAsync(target!, fromDialog, bytes, mime).ConfigureAwait(true);
     }
 
-    /// <summary>
-    /// The save a chosen path goes through. Split out so the confirmation and the identity re-check can
-    /// be exercised without a dialog or a window: <paramref name="fromDialog"/> is true only for a path
-    /// the user picked, which is the only case where a replacement needs asking about.
-    /// </summary>
-    /// <param name="write">Test seam for the byte-writing step, so a test can change the destination
-    /// while the save is running; production passes null.</param>
     internal async Task<JsonNode?> SaveToAsync(
         string target,
         bool fromDialog,

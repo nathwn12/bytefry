@@ -1,19 +1,4 @@
 #!/usr/bin/env node
-/**
- * Runs the desktop host against app/ in the source tree (fast inner loop, no publish).
- *
- * Builds desktop/MemeFryer.Desktop in Debug and launches it with MEME_FRYER_DEV=1 (devtools,
- * context menus, browser accelerators) and MEME_FRYER_APP_DIR pointing at <repo>/app, so edits
- * to app/ are picked up on the next launch. Reload the page with Ctrl+R / F5 (dev only).
- *
- * Options:
- *   --no-build          launch the existing Debug build
- *   --app-dir <dir>     serve a different app folder (must contain index.html)
- *
- * Example:
- *   node desktop/run-dev.mjs
- *   node desktop/run-dev.mjs --no-build
- */
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
