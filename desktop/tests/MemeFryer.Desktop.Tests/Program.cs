@@ -7,11 +7,6 @@ using MemeFryer.Desktop;
 
 namespace MemeFryer.Desktop.Tests;
 
-/// <summary>
-/// Window-free checks for the desktop host. Nothing here creates a Form, a WebView2 or a message box:
-/// the bridge is driven directly, the injected script is exercised in Node against a fake
-/// <c>chrome.webview</c>, and packaging invariants are read from the build files.
-/// </summary>
 internal static class Program
 {
     private const string PixelPng =
@@ -51,7 +46,7 @@ internal static class Program
         }
         finally
         {
-            try { Directory.Delete(tempRoot, recursive: true); } catch (IOException) { /* best effort */ }
+            try { Directory.Delete(tempRoot, recursive: true); } catch (IOException) {   }
         }
 
         Console.WriteLine();
@@ -1072,11 +1067,6 @@ internal static class Program
     }
 
 
-    /// <summary>
-    /// The window's caption is Windows' own: the host asks DWM for colours and draws nothing. These
-    /// checks hold the parts that are hard to see by eye — the fallbacks for old Windows builds, high
-    /// contrast, a palette that moved, and the styles a custom title bar would quietly take away.
-    /// </summary>
     private static void ChromeChecks(Runner runner)
     {
         runner.Check("the caption plan is right on every Windows build it can meet", () =>
@@ -1304,7 +1294,6 @@ internal static class Program
     private static string Hex(Color? color) =>
         color is { } value ? $"#{value.R:X2}{value.G:X2}{value.B:X2}" : "(none)";
 
-    /// <summary>Reads one hex token out of <c>app/styles.css</c>.</summary>
     private static Color CssColor(string css, string token)
     {
         var match = System.Text.RegularExpressions.Regex.Match(
@@ -1314,10 +1303,6 @@ internal static class Program
         return ColorTranslator.FromHtml(match.Groups[1].Value);
     }
 
-    /// <summary>
-    /// A DWM that answers what a test needs and records every call in the order it was made, so a
-    /// refusal, a rollback or a query can be asserted rather than assumed.
-    /// </summary>
     private sealed class FakeDwm : IDwmApi
     {
         internal List<string> Calls { get; } = new();
@@ -1346,11 +1331,6 @@ internal static class Program
         private static Exception Failed(Type type) => (Exception)Activator.CreateInstance(type)!;
     }
 
-    /// <summary>
-    /// The icon is one file used three ways: the exe's Win32 resource, the window's <c>Form.Icon</c> and
-    /// the installer. These checks fail if a size disappears, if a frame is malformed, or if any of the
-    /// three stops pointing at the same asset.
-    /// </summary>
     private static void IconChecks(Runner runner)
     {
         var desktopDir = RepoPath("desktop");
@@ -1596,7 +1576,6 @@ internal static class Program
         }
     }
 
-    /// <summary>Top-down RGBA of one 32-bit DIB frame: the stored rows run bottom-up, BGRA.</summary>
     private static byte[] DecodeDib(ReadOnlySpan<byte> payload, int size)
     {
         var pixels = new byte[size * size * 4];
@@ -1654,7 +1633,6 @@ internal static class Program
         return null;
     }
 
-    /// <summary>True only when the interpreter can import what the generator needs.</summary>
     private static bool PythonHasPillow(string python, string workDir)
     {
         try
@@ -1776,7 +1754,6 @@ internal static class Program
         return candidates.FirstOrDefault(File.Exists);
     }
 
-    /// <summary>The desktop folder this test assembly was built inside, whatever the working directory is.</summary>
     private static string RepoPath(string folder)
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
@@ -1799,8 +1776,6 @@ internal static class Program
 
     private static readonly string SystemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null).Value;
 
-    /// <summary>Makes a folder readable by Everyone, inherited by the files inside it — the situation a
-    /// save into a shared folder is in, and the one the staging file must not inherit.</summary>
     private static void GrantEveryoneRead(string directory)
     {
         var info = new DirectoryInfo(directory);
@@ -1814,7 +1789,6 @@ internal static class Program
         info.SetAccessControl(security);
     }
 
-    /// <summary>Every identity an allowance in the file's DACL names, explicit or inherited.</summary>
     private static string[] Grantees(string path)
     {
         var rules = new FileInfo(path)

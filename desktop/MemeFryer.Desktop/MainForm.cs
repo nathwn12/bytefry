@@ -4,10 +4,6 @@ using Microsoft.Web.WebView2.WinForms;
 
 namespace MemeFryer.Desktop;
 
-/// <summary>
-/// A single-window host: WebView2 fills the client area and serves the bundled app from a virtual
-/// https origin so the page behaves like it does in a browser, offline, with no network surface.
-/// </summary>
 internal sealed class MainForm : Form
 {
     private readonly string _appDir;
@@ -19,13 +15,8 @@ internal sealed class MainForm : Form
     private Bridge? _bridge;
     private ChromeResult? _chrome;
 
-    /// <summary><c>WM_SETTINGCHANGE</c>: the system theme, accent or contrast changed.</summary>
     private const int WmSettingChange = 0x001A;
 
-    /// <summary>
-    /// Fail-closed: a self-check that never reaches a verdict exits non-zero. Only a run that writes a
-    /// passing report lowers this to 0.
-    /// </summary>
     private int _selfCheckExitCode = 1;
 
     internal MainForm(string appDir, bool dev, string? selfCheckReportPath = null)
@@ -56,10 +47,8 @@ internal sealed class MainForm : Form
         Load += OnLoaded;
     }
 
-    /// <summary>Off-screen self-check runs must not take focus from whatever the user is doing.</summary>
     protected override bool ShowWithoutActivation => _selfCheckReportPath is not null;
 
-    /// <summary>How the caption was asked for; the off-screen self-check reads it as evidence.</summary>
     internal ChromeResult? Chrome => _chrome;
 
     protected override void OnHandleCreated(EventArgs e)
@@ -200,7 +189,6 @@ internal sealed class MainForm : Form
         Close();
     }
 
-    /// <summary>Exit code for <c>--selfcheck</c>: 0 only after a passing report, otherwise 1.</summary>
     internal int SelfCheckExitCode => _selfCheckExitCode;
 
     private void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)

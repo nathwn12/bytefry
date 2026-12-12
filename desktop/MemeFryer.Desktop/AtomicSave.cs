@@ -6,31 +6,19 @@ using Microsoft.Win32.SafeHandles;
 
 namespace MemeFryer.Desktop;
 
-/// <summary>Whether the destination existed at the moment the save was given its path.</summary>
 internal enum DestinationState
 {
-    /// <summary>Free when chosen (a new name in the Save dialog, or the self-check's unique name).
-    /// A file that appears after that point was never confirmed for overwrite, so the save refuses it.</summary>
     Absent,
 
-    /// <summary>Occupied when chosen and confirmed for replacement by the user, or named explicitly by
-    /// a caller for a batch export. Replacing that file is what was asked for.</summary>
     Present,
 }
 
-/// <summary>
-/// What the destination was when the path was chosen: whether it existed, and the identity needed to
-/// tell the same file from a different one that merely shares its name.
-/// </summary>
-/// <param name="FileId">The file's index on its volume, from the operating system. Zero when the
-/// filesystem does not report one, in which case identity rests on length and write time alone.</param>
 internal readonly record struct DestinationSnapshot(
     DestinationState State,
     ulong FileId,
     long Length,
     long LastWriteUtcTicks)
 {
-    /// <summary>True when <paramref name="current"/> is the same file, unchanged, as this snapshot.</summary>
     internal bool SameAs(DestinationSnapshot current) =>
         State == current.State &&
         Length == current.Length &&
@@ -38,60 +26,14 @@ internal readonly record struct DestinationSnapshot(
         (FileId == 0 || current.FileId == 0 || FileId == current.FileId);
 }
 
-/// <summary>
-/// Writes a file so that a failure cannot cost the reader what was already there.
-/// </summary>
-/// <remarks>
-/// <para>
-/// <c>File.WriteAllBytes</c> opens the destination for writing and truncates it before the first new
-/// byte exists, so a write that dies part way — a full disk, an I/O error, a share that drops, a filter
-/// driver that refuses the write — leaves the user's image truncated or half-written with no way back.
-/// A save therefore never opens the destination: the bytes go to a uniquely named temporary file in the
-/// destination's own directory, are flushed to disk, and the commit is one rename in that directory
-/// (same volume, so the rename is atomic and a reader sees the old bytes or the new ones, never a
-/// mixture).
-/// </para>
-/// <para>
-/// The temporary is created with its own ACL — the current user and LOCAL SYSTEM, nothing inherited —
-/// so an image saved into a shared, public or otherwise broadly readable folder is not exposed to that
-/// folder's readers while it is half-written. A newly created destination gets the folder's inherited
-/// permissions back at the end of the save, so the final file behaves like any other file in that
-/// folder; a replaced destination keeps its own ACL, because <c>File.Replace</c> carries it over.
-/// </para>
-/// <para>
-/// What may be replaced is decided once, by the caller, from a <see cref="DestinationSnapshot"/> taken
-/// when the path was chosen. At commit time the destination must still be that same file — same
-/// existence, same file index, same length, same write time — or the save refuses: a name that was
-/// free and is now taken, a file that was replaced by a different one, and a file that was modified
-/// after the user confirmed it are all refused rather than silently overwritten.
-/// </para>
-/// <para>
-/// An existing destination is replaced with <c>File.Replace</c>, which carries its ACLs and attributes
-/// onto the new content; a metadata failure is fatal, and there is no move-over fallback, because that
-/// would silently hand the file the temporary's permissions instead of the user's.
-/// </para>
-/// <para>
-/// Every failure before the commit leaves the destination exactly as it was, and the only file this
-/// class ever deletes is the temporary it created.
-/// </para>
-/// </remarks>
 internal static class AtomicSave
 {
-    /// <summary>The bytes-to-stream step. Replaceable so a test can fail the write, let another program
-    /// win the name, or change the destination, after the temporary file exists and before the
-    /// destination is touched.</summary>
     internal delegate Task WriteBytes(Stream stream, byte[] bytes);
 
-    /// <summary>Prefix and suffix of the temporary name; unique per call, and never a user's name.</summary>
     internal const string TempPrefix = ".bytefry-";
 
     internal const string TempSuffix = ".tmp";
 
-    /// <summary>
-    /// What the destination is now: existence plus identity. Call this when the path is chosen — right
-    /// after the confirmation that names the file, or before staging an explicit path — never inside
-    /// the commit, and never to re-decide what the user was shown.
-    /// </summary>
     internal static DestinationSnapshot Observe(string path)
     {
         var full = Path.GetFullPath(path);
@@ -107,17 +49,6 @@ internal static class AtomicSave
             info.LastWriteTimeUtc.Ticks);
     }
 
-    /// <summary>Writes <paramref name="bytes"/> to <paramref name="path"/>, atomically.</summary>
-    /// <param name="expected">The destination as it was when the path was chosen.</param>
-    /// <returns>The full path that now holds the bytes.</returns>
-    /// <exception cref="ArgumentException">The path carries no directory.</exception>
-    /// <exception cref="IOException">
-    /// The bytes could not be written, the destination could not be replaced, or it is no longer the
-    /// file that was confirmed; the destination is unchanged, and the message says so.
-    /// </exception>
-    /// <param name="write">Replaces the bytes-to-stream step; production passes null.</param>
-    /// <param name="staged">Handed the temporary file's path as soon as it exists and before a byte is
-    /// written, so a test can inspect what is being exposed while the image is being written.</param>
     internal static async Task<string> SaveAsync(
         string path,
         byte[] bytes,
@@ -185,11 +116,6 @@ internal static class AtomicSave
         }
     }
 
-    /// <summary>
-    /// A name in the destination's own directory, created exclusively with its own ACL before a single
-    /// byte is written: <c>CreateNew</c> refuses to adopt a file this class did not create, which is
-    /// what makes deleting it afterwards safe.
-    /// </summary>
     private static (string Path, FileStream Stream) CreateTemp(string directory)
     {
         for (var attempt = 0; attempt < 8; attempt++)
@@ -213,11 +139,6 @@ internal static class AtomicSave
         throw new IOException($"could not create a temporary file in {directory}");
     }
 
-    /// <summary>
-    /// The staging file's ACL, applied as it is created: the current user and LOCAL SYSTEM only, with
-    /// inheritance off. Without it the file inherits whoever can read the folder, which would expose a
-    /// half-written image in a shared, public or synchronised folder for the length of the write.
-    /// </summary>
     private static FileSecurity OwnerOnlySecurity()
     {
         var security = new FileSecurity();
@@ -237,11 +158,6 @@ internal static class AtomicSave
         return security;
     }
 
-    /// <summary>
-    /// The folder's permissions again, for a file this class created: inheritance is switched back on
-    /// with no explicit entries, so Windows recomputes what the parent grants and the saved image is
-    /// readable exactly where any other file in that folder would be.
-    /// </summary>
     private static void RestoreInheritance(string destination)
     {
         try
@@ -256,10 +172,6 @@ internal static class AtomicSave
         }
     }
 
-    /// <summary>
-    /// One rename: the destination holds either the old bytes or the new ones, never both, and never a
-    /// file other than the one the caller saw when the path was chosen.
-    /// </summary>
     private static void Commit(string temp, string destination, DestinationSnapshot expected)
     {
         if (expected.State == DestinationState.Absent)
@@ -300,7 +212,6 @@ internal static class AtomicSave
         }
     }
 
-    /// <summary>Removes this call's temporary only, and never masks the failure being reported.</summary>
     private static void DeleteTemp(string temp)
     {
         try
@@ -315,12 +226,6 @@ internal static class AtomicSave
         }
     }
 
-    /// <summary>
-    /// The file index the volume assigned, which is what tells one file from another that reuses its
-    /// name. Zero when the filesystem reports none (some network shares), so the caller's identity
-    /// check falls back to length and write time; an unreadable file also reports zero, and the
-    /// replace that follows will fail on its own terms if it cannot be written.
-    /// </summary>
     private static ulong FileIdOf(string path)
     {
         try

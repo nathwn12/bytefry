@@ -4,13 +4,6 @@ using Microsoft.Web.WebView2.Core;
 
 namespace MemeFryer.Desktop;
 
-/// <summary>
-/// Off-screen verification of the shipped host: run with <c>Bytefry.exe --selfcheck &lt;report.json&gt;</c>.
-/// It exercises the real WebView2 environment, virtual host, injected bridge, message round trip and a
-/// real file write. The window is positioned outside every monitor, out of the taskbar and never
-/// activated, so nothing is visible and no focus is taken — but a window still exists, so this is
-/// off-screen verification, not headless rendering. Exit 0 = pass, 1 = fail, 2 = app bundle missing.
-/// </summary>
 internal static class SelfCheck
 {
     private const string PixelDataUrl =
@@ -19,7 +12,6 @@ internal static class SelfCheck
     private const string ProbeSlot = "__memeFryerProbe";
     private const string WriteSlot = "__memeFryerWrite";
 
-    /// <summary>The script stores this before it has an answer; it is never a result.</summary>
     private const string PendingSentinel = "pending";
 
     private static readonly JsonSerializerOptions ReportJson = new()
@@ -174,7 +166,6 @@ internal static class SelfCheck
         return passed ? 0 : 1;
     }
 
-    /// <summary>Writes a red report when the run dies before it can reach a verdict.</summary>
     internal static async Task WriteFailureAsync(string reportPath, string appDir, string reason, Exception? error)
     {
         try
@@ -194,12 +185,12 @@ internal static class SelfCheck
             });
 
             try { Console.Out.WriteLine($"[meme-fryer] wrote failure report: {reportPath}"); }
-            catch (IOException) { /* no console attached */ }
+            catch (IOException) {   }
         }
         catch (Exception ex)
         {
             try { Console.Error.WriteLine($"[meme-fryer] could not write the failure report: {ex.Message}"); }
-            catch (IOException) { /* no console attached */ }
+            catch (IOException) {   }
         }
     }
 
@@ -211,11 +202,6 @@ internal static class SelfCheck
         await File.WriteAllTextAsync(reportPath, json, new UTF8Encoding(false));
     }
 
-    /// <summary>
-    /// ExecuteScriptAsync returns the immediate value of the expression, so a promise comes back as
-    /// <c>{}</c>. The script therefore stores its result on a window slot and the host polls for it,
-    /// skipping the "pending" sentinel it writes first.
-    /// </summary>
     private static async Task<JsonDocument> RunScriptAsync(
         CoreWebView2 core, string slot, string script, TimeSpan timeout)
     {

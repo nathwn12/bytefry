@@ -3,7 +3,6 @@ using System.Text;
 
 namespace MemeFryer.Desktop.Tests;
 
-/// <summary>Tiny assertion runner: no widget is ever created, so the whole suite is window-free.</summary>
 internal sealed class Runner
 {
     private readonly List<string> _failures = new();
@@ -51,7 +50,6 @@ internal sealed class Runner
     private sealed class CheckFailed(string message) : Exception(message);
 }
 
-/// <summary>Runs the injected bridge script in Node with a fake <c>chrome.webview</c>; no browser, no window.</summary>
 internal sealed class NodeBridge
 {
     private readonly string _nodePath;
@@ -63,7 +61,6 @@ internal sealed class NodeBridge
     internal bool Available => _nodePath.Length > 0;
     internal string NodePath => _nodePath;
 
-    /// <summary>Returns the per-assertion results, or throws with Node's stderr when it fails.</summary>
     internal List<(string Name, bool Ok, string Detail)> Run(string script, string workDir)
     {
         var scriptPath = Path.Combine(workDir, "bridge-script.js");
@@ -102,7 +99,6 @@ internal sealed class NodeBridge
         return results;
     }
 
-    /// <summary>Syntax check only: <c>node --check</c> parses the script without running it.</summary>
     internal void SyntaxCheck(string script, string workDir)
     {
         var path = Path.Combine(workDir, "bridge-script-syntax.js");
