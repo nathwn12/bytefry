@@ -23,8 +23,7 @@ Unchanged from the original, and the reason this app exists:
 3. CamanJS filters — brightness, contrast, sharpen, saturation, noise
 4. optional JPEG crush **after** the filters
 
-Working width is capped at 800 px; the export is JPEG at 0.8 quality unless the
-"after filters" pass is on, in which case the quality slider value is used.
+The working canvas keeps the natural size of the loaded image up to a 16,777,216-pixel limit (larger images are refused); 800 px is only the longest edge of the drag-time preview proxy (`PREVIEW_MAX_EDGE` in `app.js`), and the preview is never exported. Saving follows the edits: an untouched image passes through byte for byte in its loaded format, a treated JPEG saves as JPEG at quality 1.0, a treated non-JPEG saves as PNG, and with a crush pass active (before or after the filters, repetitions at least 1) it saves as JPEG at the quality slider value.
 
 Export is only available when the canvas holds a finished render: a bulge drag
 shows a raw preview, and the export path refuses to read that preview.

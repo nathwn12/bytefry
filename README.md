@@ -22,7 +22,7 @@ Bytefry is a desktop build of *Meme Deep Fryer*: the original image pipeline, ru
 
 - **Offline by policy.** No fonts, no analytics, no service worker, no network calls from the page.
 - **The original pipeline.** JPEG crush before and after the filters, a WebGL bulge, then brightness, contrast, sharpen, saturation and noise.
-- **A real window.** Open, paste and save through native dialogs, with a working canvas capped at 800 px.
+- **A real window.** Open, paste and save through native dialogs, on a canvas at the natural size of the loaded image (up to 16,777,216 pixels; larger images are refused).
 - **No runtime to install.** .NET 10 travels inside the executable; only WebView2 is needed.
 
 ## Install
@@ -45,21 +45,21 @@ Save and Copy refuse while a render is running or a point is being dragged, so a
 
 ## Configure it
 
-Settings live in the window as sliders and checkboxes; there is no config file. Defaults below come from the shipped markup:
+Settings live in the window as sliders and checkboxes; there is no config file. Defaults below come from the shipped markup in `app/index.html`, and every control starts neutral, so an untouched image passes through losslessly:
 
 | Setting | Default | Range |
 | --- | --- | --- |
-| JPEG repetitions | 28 | 1–200, when a crush pass is on |
-| JPEG quality | 0.175 | 0–0.5, step 0.025 |
-| Brightness | 15 | -10–30 |
-| Contrast | 155 | 0–300 |
-| Sharpen | 83 | 0–800 |
+| JPEG repetitions | 0 | 0–200, when a crush pass is on |
+| JPEG quality | 1.0 | 0–1.0, step 0.025 |
+| Brightness | 0 | -10–30 |
+| Contrast | 0 | 0–300 |
+| Sharpen | 0 | 0–800 |
 | Saturation | 0 | 0–300 |
-| Noise | 18 | 0–100 |
-| Bulge global strength | 0.7 | -1–1, step 0.05 |
-| Bulge global radius | 0.2 | 0–1, step 0.05 |
+| Noise | 0 | 0–100 |
+| Bulge global strength | 0 | -1–1, step 0.05 |
+| Bulge global radius | 0 | 0–1, step 0.05 |
 
-Working width is capped at 800 px. Export is JPEG at quality 0.8 unless the "after filters" pass is on, in which case the quality slider value is used.
+The working canvas keeps the natural size of the loaded image, up to a 16,777,216-pixel limit; beyond it an image is refused as too large. The 800 px figure is only the longest edge of the drag-time preview proxy, never the exported image. Saving follows what was done to the image: an untouched image is written back byte for byte in its loaded format, a treated JPEG saves as JPEG at quality 1.0, a treated non-JPEG saves as PNG, and with a crush pass active (before or after the filters, at least one repetition) the save is JPEG at the quality slider value.
 
 ## Requirements
 
