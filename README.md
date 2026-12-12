@@ -90,6 +90,10 @@ The shipped version has one cell: the `<Version>` element in `desktop/MemeFryer.
 
 **Active** — maintained, issues welcome.
 
+## License
+
+Bytefry is free software under the GNU General Public License, version 3. The full text is in [`LICENSE`](LICENSE), with upstream attribution in [`app/ATTRIBUTION.md`](app/ATTRIBUTION.md).
+
 ## Links
 
 - [Issues](https://github.com/nathwn12/bytefry/issues)
