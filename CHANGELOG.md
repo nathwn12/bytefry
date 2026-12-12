@@ -5,6 +5,61 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-10
+
+Slider and bulge drags render through a preview proxy, and saves suggest a
+`bytefry_` name. The desktop host version is 0.2.1.
+
+### Added
+
+- A preview proxy canvas capped at an 800 px longest edge carries slider and
+  bulge drags, with the full canvas rendered on settle.
+- Preview-proxy tests and a preview pixel probe helper.
+
+### Changed
+
+- Save suggests a `bytefry_` file name for passthrough and adjusted saves.
+
+## [0.2.0] - 2026-12-10
+
+Save follows the loaded file: passthrough writes the source bytes in their
+native format, and the format select is gone.
+
+### Changed
+
+- Passthrough save writes the source file's bytes in its native format instead
+  of re-encoding.
+
+### Removed
+
+- The format select. Save follows the loaded file's format.
+
+### Fixed
+
+- Edge fixes for misnamed host-open files and oversize loads.
+
+## [0.1.4] - 2026-12-10
+
+Neutral startup defaults, a lossless identity path with PNG as the default
+save, and render-job cancellation.
+
+### Added
+
+- A lossless identity path, with PNG as the default save.
+
+### Changed
+
+- Neutral startup defaults, canvas sizing, render-job cancellation and the
+  exit-64 CLI, with test contract updates.
+- The retired nstack-fleet checkup workflow caller is removed. No product code
+  changed.
+
+### Fixed
+
+- Host metadata and size-cap fixes.
+- `Ctrl+S` stays locked until the new render starts, so the export gate no
+  longer reports "Nothing to export yet." in the gap before the render begins.
+
 ## [0.1.3]
 
 The window's title bar is the native Windows one, painted to match the app. The host, the
