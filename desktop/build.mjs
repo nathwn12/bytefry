@@ -481,7 +481,7 @@ function main() {
   note(`PE machine: 0x${machine.toString(16).toUpperCase().padStart(4, '0')} (${options.runtime})`);
 
   let setupAsset = null;
-  if (options.installer || options.release) {
+  if (options.installer) {
     const iscc = findIscc();
     if (!iscc) {
       fail('Inno Setup 6 compiler (ISCC.exe) not found; install Inno Setup 6 or drop --installer.');
@@ -526,7 +526,7 @@ function main() {
     if (commit !== releaseCommit) fail(`the source zip names ${commit} but this build started at ${releaseCommit}`);
 
     const assets = [
-      ['installer', setupAsset],
+      ...(setupAsset ? [['installer', setupAsset]] : []),
       ['portable', portableZip],
       ['source', sourceZip],
     ];
