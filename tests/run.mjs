@@ -6,7 +6,7 @@
  *   node tests/run.mjs bulge-radius    # one test by name: drop-safety,
  *                                      # load-parity, export-lock,
  *                                      # export-failure, export-quality,
- *                                      # bulge-radius
+ *                                      # bulge-radius, history
  *   FRYER_APP_JS=<path> node tests/run.mjs
  *                                      # run the suite against another app.js,
  *                                      # which is how the checks are shown to
@@ -22,7 +22,7 @@ import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import { createHarness, testsRoot } from './lib/harness.mjs';
 
-const TESTS = ['drop-safety', 'load-parity', 'export-lock', 'export-failure', 'export-quality', 'bulge-radius', 'identity-path', 'neutral-markup', 'preview-proxy'];
+const TESTS = ['drop-safety', 'load-parity', 'export-lock', 'export-failure', 'export-quality', 'bulge-radius', 'identity-path', 'neutral-markup', 'preview-proxy', 'history'];
 
 const only = process.argv[2];
 const selected = only ? TESTS.filter(name => name === only) : TESTS;

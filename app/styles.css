@@ -167,6 +167,20 @@ code {
     background: transparent;
 }
 
+.icon-btn {
+    width: 36px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.icon-btn svg {
+    width: 18px;
+    height: 18px;
+    display: block;
+}
+
 .btn.wide {
     display: block;
     width: 100%;

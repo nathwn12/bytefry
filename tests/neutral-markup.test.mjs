@@ -83,10 +83,30 @@ export async function run({ browser, base, fixtures, appDir }) {
     const header = html.match(/<header[\s\S]*?<\/header>/)?.[0] || '';
     const headerButtonIds = [...header.matchAll(/<button\b[^>]*\bid="([^"]*)"/g)].map(match => match[1]);
     checks.push({
-        name: 'the header carries only the Open Copy Save Licence buttons and no format control',
+        name: 'the header carries the undo redo reset icon buttons plus Open Copy Save Licence and no format control',
         ok: !/<select\b/.test(html) &&
-            JSON.stringify(headerButtonIds) === JSON.stringify(['open-btn', 'copy-btn', 'dl-btn', 'about-btn']),
+            JSON.stringify(headerButtonIds) === JSON.stringify(
+                ['undo-btn', 'redo-btn', 'reset-btn', 'open-btn', 'copy-btn', 'dl-btn', 'about-btn']),
         detail: JSON.stringify({ headerButtonIds })
+    });
+
+    const iconButtons = {};
+    for (const id of ['undo-btn', 'redo-btn', 'reset-btn']) {
+        const match = html.match(new RegExp(`<button\\b[^>]*\\bid="${id}"[^>]*>([\\s\\S]*?)</button>`));
+        const inner = match ? match[1] : '';
+        const tag = html.match(new RegExp(`<button\\b[^>]*\\bid="${id}"[^>]*>`))?.[0] || '';
+        iconButtons[id] = {
+            labelled: /\baria-label="[^"]+"/.test(tag),
+            titled: /\btitle="[^"]+"/.test(tag),
+            hasSvg: /<svg\b/.test(inner),
+            textOutsideSvg: inner.replace(/<svg[\s\S]*?<\/svg>/g, '').trim()
+        };
+    }
+    checks.push({
+        name: 'undo redo and reset are icon-only buttons with aria-labels and titles',
+        ok: Object.values(iconButtons).every(button =>
+            button.labelled && button.titled && button.hasSvg && button.textOutsideSvg === ''),
+        detail: JSON.stringify(iconButtons)
     });
 
     const photo = fixtures[1];

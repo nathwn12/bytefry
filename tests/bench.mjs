@@ -17,6 +17,12 @@
  * bytes, which is a correctness problem and is already gated by
  * `tests/load-parity.test.mjs`.
  *
+ * The baseline in `tests/fixtures/app-baseline.js` is a frozen snapshot of the
+ * 0.2.2 shipped `app/app.js` (refrozen 2026-12-22: the previous 0.1.0 snapshot
+ * capped the canvas at 800px, so it compared unlike behaviour and always
+ * mismatched). Frozen means deliberate: regenerate it only when an intentional
+ * output change lands, by copying the then-current `app/app.js` over it.
+ *
  * Read it as: which part of a load is expensive, and did the change move it.
  */
 import { createHarness } from './lib/harness.mjs';

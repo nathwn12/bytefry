@@ -7,9 +7,10 @@
  * drop is trusted, Save is locked while the pipeline runs). Speed is measured by
  * `tests/bench.mjs`, which is opt-in and reports rather than gates.
  *
- * The baseline script in `tests/fixtures/app-baseline.js` is the pre-change
- * file, so "the output did not change" is a comparison against the real thing
- * rather than a remembered hash.
+ * The baseline script in `tests/fixtures/app-baseline.js` is a frozen snapshot
+ * of the 0.2.2 shipped app.js (see tests/bench.mjs); this suite checks the
+ * current script's properties directly and uses the baseline only through
+ * the harness staging, while bench.mjs compares bytes against it.
  */
 import { PROBE } from './lib/probe.mjs';
 

@@ -7,28 +7,17 @@
  * contributors, GNU General Public License version 3 only (GPL-3.0-only: the
  * upstream grant names no later version).
  *
- * Modified 2026-11-16 for the desktop build:
- *   - jQuery, jQuery UI, rangeslider and the website shell are gone; the
- *     interface is plain DOM. The working pipeline is unchanged.
- *   - The app talks to the native host through window.fryerHost (open, save,
- *     copy) and falls back to file input / download when it is absent.
- * See ATTRIBUTION.md for the itemised list of changes.
- *
- * Pipeline, in the original order:
- *   1. optional JPEG crush before the filters
- *   2. bulge pinching (glfx) applied to the crushed pixels
- *   3. CamanJS filters (brightness, contrast, sharpen, saturation, noise)
- *   4. optional JPEG crush after the filters
+ * See ATTRIBUTION.md and LICENSE in this folder.
  */
 
 (function () {
     'use strict';
 
-    /* Constants carried over from the original implementation. */
-    var MAX_CANVAS_WIDTH = 800;      // canvas.width = Math.min(800, img.width)
-    var NUB_CENTRE_OFFSET = 4;       // bulgePinch(nub.x - 4, nub.y - 4, ...)
-    var DEFAULT_SAVE_QUALITY = 0.8;  // downloadCanvasB64 default
-    var KEY_RENDER_DELAY = 320;      // debounce for keyboard nudge
+    var MAX_CANVAS_PIXELS = 16777216;
+    var NUB_CENTRE_OFFSET = 4;
+    var KEY_RENDER_DELAY = 320;
+    var PREVIEW_MAX_EDGE = 800;
+    var SETTLE_DELAY_MS = 150;
 
     var ABORTED = { aborted: true };
 
@@ -42,9 +31,11 @@
         area: byId('stage-area'),
         frame: byId('frame'),
         canvas: byId('canvas'),
+        preview: byId('preview-canvas'),
         nubs: byId('nubs'),
         empty: byId('stage-empty'),
         progress: byId('progress'),
+        cancelBtn: byId('cancel-btn'),
         openBtn: byId('open-btn'),
         copyBtn: byId('copy-btn'),
         saveBtn: byId('dl-btn'),
@@ -68,33 +59,123 @@
     };
 
     var ctx = el.canvas.getContext('2d');
+    var previewCtx = el.preview ? el.preview.getContext('2d') : null;
     var filterInputs = Array.prototype.slice.call(
         document.querySelectorAll('#Filters input[data-filter]'));
     var allRangeInputs = Array.prototype.slice.call(
         document.querySelectorAll('input[type="range"]'));
 
-    /* Filter name -> raw slider value, the original's `b`. */
     var values = {};
 
     var state = {
-        image: null,        // original_img: the decoded source, at natural size
-        sourceUrl: null,    // original_img_url: pristine canvas-sized JPEG
+        image: null,
         cam: null,
         nubs: [],
         loaded: false,
-        hasRendered: false, // the canvas holds a completed render
-        previewing: false,  // dragging or nudging: the canvas holds a raw preview
-        previewPending: false, // a preview was asked for while a render was running
+        loading: false,
+        loadToken: 0,
+        hasRendered: false,
+        previewing: false,
+        previewPending: false,
         rendering: false,
         pending: false,
-        token: 0,           // bumped to abandon an in-flight render
-        sourceName: ''
+        token: 0,
+        sourceName: '',
+        sourceBytes: null,
+        sourceMime: '',
+        sourceExt: '',
+        adoptToken: 0,
+        previewCam: null,
+        previewDirty: false,
+        previewToken: 0
     };
 
+    var pendingSource = null;
 
-    /* The status line is a live region. Only phase changes reach it: writing the
-     * same text again is skipped, and the per-pass counter lives in a separate,
-     * aria-hidden node so a screen reader hears "Recompressing", not 28 steps. */
+    var MIME_FOR_EXT = {
+        png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', jfif: 'image/jpeg',
+        gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp',
+        tif: 'image/tiff', tiff: 'image/tiff'
+    };
+    var EXT_FOR_MIME = {
+        'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif',
+        'image/webp': '.webp', 'image/avif': '.avif', 'image/bmp': '.bmp',
+        'image/tiff': '.tiff', 'image/x-icon': '.ico'
+    };
+
+    function extOfName(name) {
+        var match = /\.([a-z0-9]+)$/i.exec(name || '');
+        return match ? '.' + match[1].toLowerCase() : '';
+    }
+
+    function sniffMime(bytes) {
+        if (!bytes || bytes.length < 12) return '';
+        if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png';
+        if (bytes[0] === 0xff && bytes[1] === 0xd8) return 'image/jpeg';
+        if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) return 'image/gif';
+        if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 &&
+            bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return 'image/webp';
+        if (bytes[0] === 0x42 && bytes[1] === 0x4d) return 'image/bmp';
+        if ((bytes[0] === 0x49 && bytes[1] === 0x49 && bytes[2] === 42 && bytes[3] === 0) ||
+            (bytes[0] === 0x4d && bytes[1] === 0x4d && bytes[2] === 0 && bytes[3] === 42)) return 'image/tiff';
+        if (bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) {
+            var brand = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]);
+            if (brand === 'avif' || brand === 'avis' || brand === 'mif1' || brand === 'msf1') return 'image/avif';
+        }
+        return '';
+    }
+
+    function commitSource(pending) {
+        state.sourceBytes = pending.bytes;
+        var sniffed = sniffMime(pending.bytes);
+        var explicit = pending.mime && pending.mime.toLowerCase() !== 'application/octet-stream'
+            ? pending.mime.toLowerCase() : '';
+        var nameExt = extOfName(pending.name);
+        var nameMime = MIME_FOR_EXT[nameExt.slice(1)] || '';
+        if (sniffed) {
+            state.sourceMime = sniffed;
+            state.sourceExt = (nameMime === sniffed && nameExt)
+                ? nameExt : (EXT_FOR_MIME[sniffed] || nameExt || '');
+        } else {
+            state.sourceMime = explicit || nameMime;
+            state.sourceExt = nameExt || EXT_FOR_MIME[state.sourceMime] || '';
+        }
+    }
+
+    function offerSource(bytes, mime, name, token) {
+        if (token !== state.loadToken || !bytes) return;
+        pendingSource = { bytes: bytes, mime: mime || '', name: name || '', token: token };
+        if (state.adoptToken === token) commitSource(pendingSource);
+    }
+
+    function bytesFromDataUrl(dataUrl) {
+        var comma = dataUrl.indexOf(',');
+        if (comma < 0) return null;
+        var head = dataUrl.slice(0, comma);
+        if (/;base64/i.test(head)) {
+            var binary = atob(dataUrl.slice(comma + 1));
+            var bytes = new Uint8Array(binary.length);
+            for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+            return bytes;
+        }
+        return new TextEncoder().encode(decodeURIComponent(dataUrl.slice(comma + 1)));
+    }
+
+    function mimeFromDataUrl(dataUrl) {
+        var match = /^data:([^;,]*)/i.exec(dataUrl || '');
+        return match ? match[1].toLowerCase() : '';
+    }
+
+    function dataUrlFromBytes(bytes, mime) {
+        var binary = '';
+        var step = 0x8000;
+        for (var i = 0; i < bytes.length; i += step) {
+            binary += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+        }
+        return 'data:' + mime + ';base64,' + btoa(binary);
+    }
+
+
     function setStatus(text, kind) {
         if (el.status.textContent !== text) {
             el.status.textContent = text;
@@ -111,6 +192,7 @@
 
     function setBusy(busy) {
         el.progress.hidden = !busy;
+        if (el.cancelBtn) el.cancelBtn.hidden = !busy;
         el.frame.classList.toggle('busy', busy);
         el.stage.setAttribute('aria-busy', busy ? 'true' : 'false');
     }
@@ -120,10 +202,9 @@
         return err.message || String(err);
     }
 
-    /* The canvas is only exportable when it holds a completed render: never a
-     * drag preview, and never mid-render. */
     function canvasIsFinal() {
-        return state.loaded && state.hasRendered && !state.rendering && !state.previewing;
+        return state.loaded && state.hasRendered && !state.loading &&
+            !state.rendering && !state.previewing;
     }
 
     function syncExportState() {
@@ -133,6 +214,10 @@
     }
 
     function requireFinalCanvas() {
+        if (state.loading) {
+            setStatus('Still loading that image — try again in a moment.');
+            return false;
+        }
         if (state.rendering) {
             setStatus('Still rendering — try again in a moment.');
             return false;
@@ -142,7 +227,7 @@
             return false;
         }
         if (!state.hasRendered) {
-            setStatus('Nothing to export yet.');
+            setStatus('Nothing to export yet. Open an image first.');
             return false;
         }
         return true;
@@ -168,13 +253,13 @@
         filterInputs.forEach(function (input) { input.disabled = !on; });
         el.jpegBefore.disabled = !on;
         el.jpegAfter.disabled = !on;
-        el.jpegTimes.disabled = !on;
-        el.jpegQuality.disabled = !on;
         el.unlock.disabled = !on;
+        syncPanels();
     }
 
     function syncPanels() {
         var bulgeOn = el.unlock.checked && state.loaded;
+        var crushOn = state.loaded && (el.jpegBefore.checked || el.jpegAfter.checked);
 
         el.bulgeOpts.hidden = !el.unlock.checked;
         el.jpegOpts.hidden = !(el.jpegBefore.checked || el.jpegAfter.checked);
@@ -182,6 +267,8 @@
         el.strength.disabled = !bulgeOn;
         el.radius.disabled = !bulgeOn;
         el.addNub.disabled = !bulgeOn;
+        el.jpegTimes.disabled = !crushOn;
+        el.jpegQuality.disabled = !crushOn;
     }
 
 
@@ -195,11 +282,17 @@
         el.copyBtn.hidden = !hostBridge();
     }
 
-    /* ------------------------------------------------------------------ bulge
-     * One glfx canvas is kept for the life of the page. The original created a
-     * new WebGL canvas on every call, which exhausts the browser's WebGL
-     * context budget after a few dozen renders; the pinching itself is
-     * unchanged. */
+    function clearHostSource() {
+        var host = hostBridge();
+        if (!host || typeof host.clearSource !== 'function') return;
+        try {
+            var result = host.clearSource({});
+            if (result && typeof result.catch === 'function') {
+                result.catch(function () { });
+            }
+        } catch (ignored) { }
+    }
+
 
     var fxCanvas = null;
     var fxBroken = false;
@@ -225,67 +318,236 @@
         el.unlock.checked = false;
         el.unlock.disabled = true;
         syncPanels();
-        setStatus('Bulge needs WebGL, which is unavailable here.', 'error');
+        setStatus('Bulge needs WebGL, which is unavailable here. Bulge is off; other filters still work.', 'error');
         if (window.console) console.warn('bulge disabled:', err);
     }
 
-    function bulge() {
-        if (!el.unlock.checked) return;
+    function bulgeSnapshot() {
+        return {
+            enabled: !!(el.unlock && el.unlock.checked),
+            strength: parseFloat(el.strength.value),
+            radiusFraction: parseFloat(el.radius.value),
+            nubs: state.nubs.map(function (nub) { return { x: nub.x, y: nub.y }; })
+        };
+    }
+
+    function bulge(snapshot, targetCanvas, targetCtx, scaleX, scaleY) {
+        var snap = snapshot || bulgeSnapshot();
+        if (!snap.enabled || !snap.nubs.length) return;
 
         var canvasFx = getFxCanvas();
         if (!canvasFx) return;
 
-        var strength = parseFloat(el.strength.value);
-        var radius = parseFloat(el.radius.value) *
-            (el.canvas.offsetWidth + el.canvas.offsetHeight) / 2;
+        var target = targetCanvas || el.canvas;
+        var targetContext = targetCtx || ctx;
+        var sx = scaleX || 1;
+        var sy = scaleY || sx;
+        var strength = snap.strength;
+        var radius = snap.radiusFraction *
+            (target.width + target.height) / 2;
 
         var texture = null;
         try {
-            texture = canvasFx.texture(el.canvas);
+            texture = canvasFx.texture(target);
             var out = canvasFx.draw(texture);
-            for (var i = 0; i < state.nubs.length; i++) {
-                var nub = state.nubs[i];
+            for (var i = 0; i < snap.nubs.length; i++) {
+                var nub = snap.nubs[i];
                 out = out.bulgePinch(
-                    nub.x - NUB_CENTRE_OFFSET,
-                    nub.y - NUB_CENTRE_OFFSET,
+                    (nub.x - NUB_CENTRE_OFFSET) * sx,
+                    (nub.y - NUB_CENTRE_OFFSET) * sy,
                     radius,
                     strength);
             }
             out.update();
-            ctx.drawImage(canvasFx, 0, 0);
+            targetContext.clearRect(0, 0, target.width, target.height);
+            targetContext.drawImage(canvasFx, 0, 0);
         } catch (err) {
             fxBroken = true;
             disableBulge(err);
         } finally {
             if (texture && typeof texture.destroy === 'function') {
-                try { texture.destroy(); } catch (ignored) { /* texture already gone */ }
+                try { texture.destroy(); } catch (ignored) {   }
             }
         }
     }
 
-    /* Draws the untouched source plus the current bulges, the same preview the
-     * original painted while a nub was dragged. It never writes while a render
-     * is running: the pipeline re-encodes from the canvas, so a preview drawn
-     * into it would be baked into the result. */
-    function previewBulge() {
-        if (!state.loaded) return;
+    var previewFrameId = 0;
+    var settleTimer = 0;
+    var previewSeq = 0;
+    var coveredSeq = 0;
+    var queuedPreviewSeq = 0;
+    var previewRendering = false;
+    var previewAgain = false;
+    var previewInitWaits = 0;
 
-        if (state.rendering) {
-            state.previewPending = true;
-            return;
+    function previewDimensions() {
+        if (!el.canvas.width || !el.canvas.height) return null;
+        var scale = Math.min(1,
+            PREVIEW_MAX_EDGE / Math.max(el.canvas.width, el.canvas.height));
+        return {
+            width: Math.max(1, Math.round(el.canvas.width * scale)),
+            height: Math.max(1, Math.round(el.canvas.height * scale))
+        };
+    }
+
+    function syncPreviewSize() {
+        if (!el.preview) return null;
+        var dims = previewDimensions();
+        if (!dims) return null;
+        if (el.preview.width !== dims.width || el.preview.height !== dims.height) {
+            el.preview.width = dims.width;
+            el.preview.height = dims.height;
+            el.preview.removeAttribute('data-caman-id');
+            state.previewCam = null;
+            previewInitWaits = 0;
         }
+        return dims;
+    }
 
+    function createPreviewCam() {
+        if (state.previewCam) return state.previewCam;
+        if (!el.preview || typeof Caman !== 'function') return null;
+        try {
+            state.previewCam = Caman(el.preview, function () { });
+        } catch (ignored) {
+            state.previewCam = null;
+        }
+        return state.previewCam;
+    }
+
+    function hidePreview() {
+        state.previewToken += 1;
+        state.previewDirty = false;
+        previewAgain = false;
+        if (el.preview) el.preview.hidden = true;
+    }
+
+    function showPreview(token) {
+        if (token !== state.previewToken || !el.preview) return;
+        el.preview.hidden = false;
         state.previewing = true;
+        state.previewDirty = true;
         syncExportState();
-
-        ctx.drawImage(state.image, 0, 0, el.canvas.width, el.canvas.height);
-        bulge();
-
         if (!el.status.getAttribute('data-kind') && el.status.textContent !== 'Preview') {
             setStatus('Preview');
         }
     }
 
+    function renderPreview() {
+        if (!state.loaded || !state.image || !el.preview || !previewCtx) return;
+        if (queuedPreviewSeq <= coveredSeq) return;
+        if (state.rendering) {
+            state.previewPending = true;
+            return;
+        }
+        if (previewRendering) {
+            previewAgain = true;
+            return;
+        }
+        var dims = syncPreviewSize();
+        if (!dims) return;
+        var token = ++state.previewToken;
+        var scaleX = dims.width / el.canvas.width;
+        var scaleY = dims.height / el.canvas.height;
+        previewCtx.clearRect(0, 0, dims.width, dims.height);
+        previewCtx.drawImage(state.image, 0, 0, dims.width, dims.height);
+        bulge(bulgeSnapshot(), el.preview, previewCtx, scaleX, scaleY);
+        var cam = createPreviewCam();
+        if (!cam) {
+            showPreview(token);
+            return;
+        }
+        if (!cam.initializedPixelData) {
+            previewInitWaits += 1;
+            if (previewInitWaits <= 30) {
+                requestPreviewRender();
+                return;
+            }
+            showPreview(token);
+            return;
+        }
+        previewInitWaits = 0;
+        if (typeof cam.reloadCanvasData === 'function') cam.reloadCanvasData();
+        var anyFilter = false;
+        filterInputs.forEach(function (input) {
+            var amount = parseFloat(input.value);
+            if (amount !== 0) {
+                anyFilter = true;
+                cam[input.dataset.filter](amount);
+            }
+        });
+        if (!anyFilter) {
+            showPreview(token);
+            return;
+        }
+        previewRendering = true;
+        cam.render(function () {
+            previewRendering = false;
+            showPreview(token);
+            if (previewAgain) {
+                previewAgain = false;
+                requestPreviewRender();
+            }
+        });
+    }
+
+    function requestPreviewRender() {
+        if (previewFrameId) return;
+        previewFrameId = window.requestAnimationFrame(function () {
+            previewFrameId = 0;
+            renderPreview();
+        });
+    }
+
+    function requestPreviewBulge() {
+        previewSeq += 1;
+        queuedPreviewSeq = previewSeq;
+        if (state.loaded && state.image) {
+            state.previewing = true;
+            syncExportState();
+        }
+        requestPreviewRender();
+    }
+
+    function schedulePreviewAndSettle() {
+        if (!state.loaded || !state.image || !el.preview) return;
+        previewSeq += 1;
+        queuedPreviewSeq = previewSeq;
+        state.previewDirty = true;
+        state.previewing = true;
+        syncExportState();
+        var seq = previewSeq;
+        requestPreviewRender();
+        window.clearTimeout(settleTimer);
+        settleTimer = window.setTimeout(function () {
+            settleTimer = 0;
+            if (seq !== previewSeq || !state.previewDirty) return;
+            requestRender();
+        }, SETTLE_DELAY_MS);
+    }
+
+    function cancelSettle() {
+        window.clearTimeout(settleTimer);
+        settleTimer = 0;
+    }
+
+    function resetPreviewRequests() {
+        state.previewing = false;
+        cancelQueuedPreview();
+        cancelSettle();
+        hidePreview();
+        previewSeq += 1;
+        queuedPreviewSeq = previewSeq;
+        coveredSeq = previewSeq;
+    }
+
+    function cancelQueuedPreview() {
+        if (previewFrameId) {
+            window.cancelAnimationFrame(previewFrameId);
+            previewFrameId = 0;
+        }
+        state.previewPending = false;
+    }
 
     function clamp(value, low, high) {
         return value < low ? low : (value > high ? high : value);
@@ -309,7 +571,6 @@
                 'Bulge point ' + (index + 1) + ' of ' + total +
                 '. Drag to move, arrow keys to nudge, Delete to remove.');
         });
-        /* An empty group is not worth announcing. */
         if (total === 0) el.nubs.setAttribute('aria-hidden', 'true');
         else el.nubs.removeAttribute('aria-hidden');
     }
@@ -333,9 +594,7 @@
         node.addEventListener('pointerdown', function (event) {
             if (event.button !== 0) return;
             event.preventDefault();
-            /* A synthetic or already-released pointer id throws; the drag still
-             * tracks through the node's own events. */
-            try { node.setPointerCapture(event.pointerId); } catch (ignored) { /* no capture */ }
+            try { node.setPointerCapture(event.pointerId); } catch (ignored) {   }
             drag = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
             node.focus();
         });
@@ -353,20 +612,22 @@
             nub.x = clamp((event.clientX - rect.left) / rect.width, 0, 1) * el.canvas.width;
             nub.y = clamp((event.clientY - rect.top) / rect.height, 0, 1) * el.canvas.height;
             placeNub(nub);
-            previewBulge();
+            requestPreviewBulge();
         });
 
         node.addEventListener('pointerup', function (event) {
             if (!drag || drag.id !== event.pointerId) return;
             var moved = drag.moved;
             drag = null;
+            cancelQueuedPreview();
             if (moved) requestRender();
-            else removeNub(nub);          // a plain click deletes the point
+            else removeNub(nub);
         });
 
         node.addEventListener('pointercancel', function () {
             if (!drag) return;
             drag = null;
+            cancelQueuedPreview();
             requestRender();
         });
 
@@ -393,7 +654,7 @@
 
             event.preventDefault();
             placeNub(nub);
-            previewBulge();
+            requestPreviewBulge();
             scheduleRender();
         });
 
@@ -414,9 +675,6 @@
 
         if (state.loaded) requestRender();
 
-        /* Removing a focused element moves focus somewhere deliberate: the next
-         * point, the tool that adds one, and only then the image itself. All
-         * three show a ring. */
         var next = state.nubs[index] || state.nubs[index - 1];
         if (next) next.el.focus();
         else if (!el.addNub.disabled) el.addNub.focus();
@@ -441,7 +699,7 @@
 
     function loadInto(image, src) {
         return new Promise(function (resolve, reject) {
-            image.onload = function () { resolve(); };
+            image.onload = function () { resolve(image); };
             image.onerror = function () { reject(new Error('the image could not be decoded')); };
             image.src = src;
         });
@@ -449,99 +707,174 @@
 
     function createRenderJob() {
         state.token += 1;
+        var valuesSnapshot = {};
+        Object.keys(values).forEach(function (name) { valuesSnapshot[name] = values[name]; });
+        var quality = parseFloat(el.jpegQuality.value);
+        var repetitions = parseInt(el.jpegTimes.value, 10);
         return {
             token: state.token,
-            image: new Image(),
-            repetitions: parseInt(el.jpegTimes.value, 10),
-            left: 0,
-            pass: 0,
-            quality: parseFloat(el.jpegQuality.value),
+            sourceImage: state.image,
+            width: el.canvas.width,
+            height: el.canvas.height,
+            values: valuesSnapshot,
+            jpegBefore: !!el.jpegBefore.checked,
+            jpegAfter: !!el.jpegAfter.checked,
+            repetitions: isFinite(repetitions) && repetitions > 0 ? repetitions : 0,
+            quality: isFinite(quality) ? clamp(quality, 0, 1) : 1,
+            bulgeState: bulgeSnapshot(),
             check: function () {
                 if (this.token !== state.token) throw ABORTED;
             }
         };
     }
 
+    function canvasToBlob(canvas, type, quality) {
+        return new Promise(function (resolve, reject) {
+            canvas.toBlob(function (blob) {
+                if (blob) resolve(blob);
+                else reject(new Error('the image could not be encoded'));
+            }, type, quality);
+        });
+    }
+
+    async function decodeBlob(blob) {
+        if (typeof createImageBitmap === 'function') {
+            return createImageBitmap(blob);
+        }
+        var url = URL.createObjectURL(blob);
+        try {
+            return await loadInto(new Image(), url);
+        } finally {
+            URL.revokeObjectURL(url);
+        }
+    }
+
+    var seamCanvas = null;
+    var seamCtx = null;
+
+    function drawEdgeSeam() {
+        if (el.canvas.height < 3) return;
+        if (!seamCanvas) {
+            seamCanvas = document.createElement('canvas');
+            seamCtx = seamCanvas.getContext('2d');
+        }
+        if (seamCanvas.width !== el.canvas.width || seamCanvas.height !== el.canvas.height) {
+            seamCanvas.width = el.canvas.width;
+            seamCanvas.height = el.canvas.height;
+        }
+        seamCtx.drawImage(el.canvas, 0, 0);
+        ctx.clearRect(0, 0, el.canvas.width, 1);
+        ctx.drawImage(seamCanvas, 0, 0, el.canvas.width, 2, 0, -1, el.canvas.width, 2);
+        ctx.clearRect(0, el.canvas.height - 1, el.canvas.width, 1);
+        ctx.drawImage(seamCanvas, 0, el.canvas.height - 2, el.canvas.width, 1, 0, el.canvas.height - 1, el.canvas.width, 1);
+    }
+
+    async function crushPass(job) {
+        if (!job.repetitions) return;
+        setStatus('Recompressing');
+        for (var i = 0; i < job.repetitions; i++) {
+            job.check();
+            setStep(i + '/' + job.repetitions);
+            drawEdgeSeam();
+            var blob = await canvasToBlob(el.canvas, 'image/jpeg', job.quality);
+            job.check();
+            var decoded = await decodeBlob(blob);
+            job.check();
+            ctx.clearRect(0, 0, job.width, job.height);
+            ctx.drawImage(decoded, 0, 0, job.width, job.height);
+            if (typeof decoded.close === 'function') decoded.close();
+        }
+        drawEdgeSeam();
+        setStep('');
+    }
+
     async function renderJob(job) {
-        await loadInto(job.image, state.sourceUrl);
-        await jpegize(job);
-    }
-
-    /* Original jpegize(): decide whether this pass crushes, then run it. */
-    async function jpegize(job) {
         job.check();
-
-        var crushThisPass =
-            (job.pass === 0 && el.jpegBefore.checked) ||
-            (job.pass === 1 && el.jpegAfter.checked);
-
-        job.left = crushThisPass ? job.repetitions : 0;
-
-        if (job.pass > 0) {
-            await loadInto(job.image, el.canvas.toDataURL('image/jpeg'));
-            job.check();
-        }
-
-        await jpegizeInner(job);
-    }
-
-    /* Original jpegize_inner(): redraw, then recompress the canvas `left` times. */
-    async function jpegizeInner(job) {
+        ctx.clearRect(0, 0, job.width, job.height);
+        ctx.drawImage(job.sourceImage, 0, 0, job.width, job.height);
+        if (job.jpegBefore) await crushPass(job);
         job.check();
-
-        var image = job.image;
-        ctx.drawImage(image, 0, 0, image.width, image.height, 0, 0, image.width, image.height);
-        ctx.drawImage(image, 0, 0, image.width, 2, 0, -1, image.width, 2);
-        ctx.drawImage(image, 0, image.height - 2, image.width, 1, 0, image.height - 1, image.width, 1);
-
-        if (job.left > 0) {
-            setStatus('Recompressing');
-            setStep((job.repetitions - job.left) + '/' + job.repetitions);
-            job.left -= 1;
-            await loadInto(job.image, el.canvas.toDataURL('image/jpeg',
-                Math.max(0, job.quality + Math.random() * 0.025)));
-            job.check();
-            return jpegizeInner(job);
-        }
-
-        if (job.pass === 0) {
-            await applyFilters(job);
-            job.pass += 1;
-            return jpegize(job);
-        }
+        await applyFilters(job);
+        job.check();
+        if (job.jpegAfter) await crushPass(job);
+        job.check();
     }
 
-    /* Original apply_filters(): bulge over the crushed pixels, reload them into
-     * CamanJS, then apply every non-zero filter in slider order. */
     async function applyFilters(job) {
         setStatus('Applying filters');
-        bulge();
+        bulge(job.bulgeState);
         job.check();
 
         var cam = state.cam;
         if (!cam) return;
 
+        var anyFilter = filterInputs.some(function (input) {
+            return parseFloat(job.values[input.dataset.filter]) !== 0;
+        });
+        if (!anyFilter) return;
+
         if (typeof cam.reloadCanvasData === 'function') cam.reloadCanvasData();
 
         filterInputs.forEach(function (input) {
             var name = input.dataset.filter;
-            var amount = parseFloat(values[name]);
+            var amount = parseFloat(job.values[name]);
             if (amount !== 0) cam[name](amount);
         });
 
         await new Promise(function (resolve) {
             cam.render(function () { resolve(); });
         });
+        job.check();
+    }
+
+    function cancelWork() {
+        if (el.about && el.about.open) return;
+        window.clearTimeout(keyRenderTimer);
+        keyRenderTimer = 0;
+        if (state.loading) {
+            state.loadToken += 1;
+            state.loading = false;
+            resetPreviewRequests();
+            setBusy(false);
+            syncExportState();
+            setStatus(state.loaded
+                ? 'Rendering cancelled. Change a setting to render again.'
+                : 'Loading cancelled. Open an image to try again.');
+            return;
+        }
+        if (state.rendering) {
+            state.token += 1;
+            state.pending = false;
+            state.previewPending = false;
+            state.hasRendered = false;
+            cancelSettle();
+            cancelQueuedPreview();
+            syncExportState();
+            setStatus('Rendering cancelled. Change a setting to render again.');
+            return;
+        }
+        if (state.previewing || state.previewDirty) {
+            resetPreviewRequests();
+            if (state.loaded && state.image) requestRender();
+            else syncExportState();
+        }
     }
 
     function requestRender() {
-        if (!state.loaded) return;
+        if (!state.loaded || !state.image) return;
+
+        hidePreview();
+        cancelSettle();
+        coveredSeq = previewSeq;
 
         if (state.rendering) {
             state.pending = true;
+            state.token += 1;
             return;
         }
 
+        cancelQueuedPreview();
+        state.loading = false;
         state.rendering = true;
         state.previewing = false;
         state.previewPending = false;
@@ -551,6 +884,7 @@
 
         var job = createRenderJob();
         var aborted = false;
+        var failed = false;
 
         renderJob(job)
             .catch(function (err) {
@@ -558,8 +892,10 @@
                     aborted = true;
                     return;
                 }
+                failed = true;
+                state.hasRendered = false;
                 if (window.console) console.error(err);
-                setStatus('Processing failed: ' + messageOf(err), 'error');
+                setStatus('Processing failed: ' + messageOf(err) + '. Change a setting to render again.', 'error');
             })
             .then(function () {
                 state.rendering = false;
@@ -571,16 +907,14 @@
                     return;
                 }
 
-                if (!aborted && job.token === state.token) {
+                if (!aborted && !failed && job.token === state.token) {
                     state.hasRendered = true;
                     if (!el.status.getAttribute('data-kind')) setStatus('Done');
                 }
 
-                /* A drag that arrived mid-render gets its preview now: the canvas
-                 * is free, and the gesture is still in progress. */
                 if (state.previewPending) {
                     state.previewPending = false;
-                    previewBulge();
+                    requestPreviewBulge();
                 }
 
                 syncExportState();
@@ -616,7 +950,32 @@
         });
     }
 
-    function loadFromSrc(src, name) {
+    function beginLoad() {
+        resetPreviewRequests();
+        state.loadToken += 1;
+        state.loading = true;
+
+        syncExportState();
+        setBusy(true);
+        setStatus('Loading image…');
+
+        return state.loadToken;
+    }
+
+    function loadSource(src, name) {
+        var token = beginLoad();
+
+        loadFromSrc(src, name, token).catch(function (err) {
+            if (token !== state.loadToken) return;
+
+            state.loading = false;
+            setBusy(false);
+            syncExportState();
+            setStatus('Could not load that image: ' + messageOf(err) + '. Try another image.', 'error');
+        });
+    }
+
+    function loadFromSrc(src, name, token) {
         var image = new Image();
         image.crossOrigin = 'anonymous';
 
@@ -625,11 +984,35 @@
             image.onerror = function () { reject(new Error('that file is not an image this app can read')); };
             image.src = src;
         }).then(function (loaded) {
+            if (token !== state.loadToken) return;
+
+            adoptImage(loaded, name, token);
+        });
+    }
+
+    function adoptImage(loaded, name, token) {
+        var naturalWidth = loaded.naturalWidth || loaded.width;
+        var naturalHeight = loaded.naturalHeight || loaded.height;
+        if (!naturalWidth || !naturalHeight ||
+            naturalWidth * naturalHeight > MAX_CANVAS_PIXELS) {
+            state.hasRendered = false;
+            state.token += 1;
+            state.loading = false;
+            setBusy(false);
+            setStatus('Image too large: it exceeds the ' + MAX_CANVAS_PIXELS + ' pixel limit. Try a smaller image.', 'error');
+            syncExportState();
+            return;
+        }
+
+        state.hasRendered = false;
+        state.token += 1;
+
+        try {
             clearNubs();
 
-            var ratio = loaded.width / loaded.height;
-            el.canvas.width = Math.min(MAX_CANVAS_WIDTH, loaded.width);
-            el.canvas.height = el.canvas.width / ratio;
+            var ratio = naturalWidth / naturalHeight;
+            el.canvas.width = naturalWidth;
+            el.canvas.height = Math.max(1, Math.round(el.canvas.width / ratio));
 
             state.image = loaded;
             state.sourceName = name || '';
@@ -637,41 +1020,73 @@
             el.canvas.removeAttribute('data-caman-id');
             ctx.clearRect(0, 0, el.canvas.width, el.canvas.height);
             ctx.drawImage(loaded, 0, 0, el.canvas.width, el.canvas.height);
-            state.sourceUrl = el.canvas.toDataURL('image/jpeg');
 
-            /* CamanJS renders once on construction; the pipeline starts from its
-             * callback so the two never write to the canvas at the same time. */
             state.cam = (typeof Caman === 'function')
-                ? Caman(el.canvas, function () { requestRender(); })
+                ? Caman(el.canvas, function () {
+                    if (!token || token === state.loadToken) requestRender();
+                })
                 : null;
 
-            state.loaded = true;
-            state.token += 1;
-            state.hasRendered = false;
+            if (el.preview && previewCtx) {
+                var previewDims = syncPreviewSize();
+                if (previewDims) {
+                    previewCtx.clearRect(0, 0, previewDims.width, previewDims.height);
+                    previewCtx.drawImage(loaded, 0, 0, previewDims.width, previewDims.height);
+                }
+                createPreviewCam();
+            }
+        } catch (err) {
+            if (window.console) console.error(err);
+            state.image = null;
+            state.cam = null;
+            state.loading = false;
             state.previewing = false;
             state.previewPending = false;
-
-            el.empty.hidden = true;
-            el.frame.hidden = false;
-            el.canvas.setAttribute('aria-label',
-                'Processed image, ' + el.canvas.width + ' by ' + el.canvas.height +
-                ' pixels. Add bulge points by clicking, when bulge is enabled.');
+            state.previewCam = null;
+            setBusy(false);
+            resetPreviewRequests();
             el.meta.textContent = describeImage(loaded, el.canvas);
-            el.canvas.focus({ preventScroll: true });
-
-            setControlsEnabled(true);
-            syncPanels();
-            syncAllOutputs();
+            el.canvas.setAttribute('aria-label',
+                'Image could not be prepared, ' + el.canvas.width + ' by ' +
+                el.canvas.height + ' pixels. Open another image to try again.');
             syncExportState();
             layout();
+            setStatus('Could not prepare that image: ' + messageOf(err) + '. Open another image to try again.', 'error');
+            return;
+        }
 
-            if (!state.cam) {
-                setStatus('CamanJS failed to load; applying JPEG only.', 'error');
-                requestRender();
-            } else {
-                setStatus('Rendering');
-            }
-        });
+        state.adoptToken = token || state.loadToken;
+        if (pendingSource && pendingSource.token === state.adoptToken) {
+            commitSource(pendingSource);
+        } else {
+            state.sourceBytes = null;
+            state.sourceExt = extOfName(name);
+            state.sourceMime = MIME_FOR_EXT[state.sourceExt.slice(1)] || '';
+        }
+        state.loaded = true;
+        state.previewing = false;
+        state.previewPending = false;
+
+        el.empty.hidden = true;
+        el.frame.hidden = false;
+        el.canvas.setAttribute('aria-label',
+            'Processed image, ' + el.canvas.width + ' by ' + el.canvas.height +
+            ' pixels. Add bulge points by clicking, when bulge is enabled.');
+        el.meta.textContent = describeImage(loaded, el.canvas);
+        el.canvas.focus({ preventScroll: true });
+
+        setControlsEnabled(true);
+        syncPanels();
+        syncAllOutputs();
+        syncExportState();
+        layout();
+
+        if (!state.cam) {
+            setStatus('CamanJS failed to load; applying JPEG only. Reload the app if filters do not work.', 'error');
+            requestRender();
+        } else {
+            setStatus('Rendering');
+        }
     }
 
     function describeImage(image, canvas) {
@@ -684,26 +1099,39 @@
         return parts.join(' · ');
     }
 
+    var lastObjectUrl = null;
+
+    function releaseObjectUrl() {
+        if (!lastObjectUrl) return;
+        var url = lastObjectUrl;
+        lastObjectUrl = null;
+        try {
+            URL.revokeObjectURL(url);
+        } catch (ignored) {   }
+    }
+
     function loadFile(file) {
         if (!file) return;
 
         var looksLikeImage = /^image\//.test(file.type || '') ||
             /\.(png|jpe?g|jfif|gif|webp|bmp|avif|tiff?)$/i.test(file.name || '');
         if (!looksLikeImage) {
-            setStatus('That file is not an image.', 'error');
+            setStatus('That file is not an image. Choose an image file.', 'error');
             return;
         }
 
-        var reader = new FileReader();
-        reader.onload = function (event) {
-            loadFromSrc(event.target.result, file.name).catch(function (err) {
-                setStatus('Could not load that image: ' + messageOf(err), 'error');
-            });
-        };
-        reader.onerror = function () {
-            setStatus('Could not read that file.', 'error');
-        };
-        reader.readAsDataURL(file);
+        var url = URL.createObjectURL(file);
+        releaseObjectUrl();
+        lastObjectUrl = url;
+
+        clearHostSource();
+        loadSource(url, file.name);
+        var loadToken = state.loadToken;
+        if (file.arrayBuffer) {
+            file.arrayBuffer().then(function (buffer) {
+                offerSource(new Uint8Array(buffer), file.type || '', file.name || '', loadToken);
+            }).catch(function () { });
+        }
     }
 
     function openImage() {
@@ -716,10 +1144,17 @@
                         setStatus('Ready');
                         return null;
                     }
-                    return loadFromSrc(result.dataUrl, result.name);
+                    loadSource(result.dataUrl, result.name);
+                    var hostBytes = null;
+                    try { hostBytes = bytesFromDataUrl(result.dataUrl); } catch (ignored) { hostBytes = null; }
+                    if (hostBytes) {
+                        offerSource(hostBytes, mimeFromDataUrl(result.dataUrl),
+                            result.name || '', state.loadToken);
+                    }
+                    return null;
                 })
                 .catch(function (err) {
-                    setStatus('Open failed: ' + messageOf(err), 'error');
+                    setStatus('Open failed: ' + messageOf(err) + '. Try again.', 'error');
                 });
             return;
         }
@@ -727,28 +1162,63 @@
     }
 
 
-    function exportQuality() {
-        if (!el.jpegAfter.checked) return DEFAULT_SAVE_QUALITY;
+    function crushActive() {
+        var repetitions = parseInt(el.jpegTimes.value, 10);
+        return (el.jpegBefore.checked || el.jpegAfter.checked) &&
+            isFinite(repetitions) && repetitions >= 1;
+    }
 
+    function isUntouched() {
+        for (var i = 0; i < filterInputs.length; i++) {
+            if (parseFloat(filterInputs[i].value) !== 0) return false;
+        }
+        if (el.unlock.checked && state.nubs.length &&
+            parseFloat(el.strength.value) !== 0 &&
+            parseFloat(el.radius.value) !== 0) return false;
+        return true;
+    }
+
+    function sliderQuality() {
         var parsed = parseFloat(el.jpegQuality.value);
-        return parsed ? parsed : DEFAULT_SAVE_QUALITY;
+        return isFinite(parsed) ? clamp(parsed, 0, 1) : 1;
     }
 
     function exportImage() {
         if (!state.loaded) return;
         if (!requireFinalCanvas()) return;
 
-        var dataUrl = el.canvas.toDataURL('image/jpeg', exportQuality());
-        var name = 'deepfried_' + Math.floor(Date.now()) + '.jpg';
+        var mime;
+        var ext;
+        var dataUrl;
+        var passthroughBytes = null;
         var host = hostBridge();
+        if (crushActive()) {
+            mime = 'image/jpeg';
+            ext = '.jpg';
+            dataUrl = el.canvas.toDataURL('image/jpeg', sliderQuality());
+        } else if (isUntouched() && state.sourceBytes && state.sourceBytes.length) {
+            mime = state.sourceMime || 'image/png';
+            ext = state.sourceExt || EXT_FOR_MIME[mime] || '.png';
+            if (host) dataUrl = dataUrlFromBytes(state.sourceBytes, mime);
+            else passthroughBytes = state.sourceBytes;
+        } else if (state.sourceMime === 'image/jpeg') {
+            mime = 'image/jpeg';
+            ext = '.jpg';
+            dataUrl = el.canvas.toDataURL('image/jpeg', 1);
+        } else {
+            mime = 'image/png';
+            ext = '.png';
+            dataUrl = el.canvas.toDataURL('image/png');
+        }
+        var name = 'bytefry_' + Math.floor(Date.now()) + ext;
 
         if (host) {
             setStatus('Choose where to save…');
             host.saveImage({
                 dataUrl: dataUrl,
-                mime: 'image/jpeg',
+                mime: mime,
                 suggestedName: name,
-                title: 'Save deep-fried image'
+                title: 'Save image'
             }).then(function (result) {
                 if (!result) {
                     setStatus('Save cancelled.');
@@ -756,17 +1226,23 @@
                 }
                 setStatus('Saved ' + shortName(result.path || name));
             }).catch(function (err) {
-                setStatus('Save failed: ' + messageOf(err), 'error');
+                setStatus('Save failed: ' + messageOf(err) + '. Try again.', 'error');
             });
             return;
         }
 
-        var comma = dataUrl.indexOf(',');
-        var binary = atob(dataUrl.slice(comma + 1));
-        var bytes = new Uint8Array(binary.length);
-        for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        var blob;
+        if (passthroughBytes) {
+            blob = new Blob([passthroughBytes], { type: mime });
+        } else {
+            var comma = dataUrl.indexOf(',');
+            var binary = atob(dataUrl.slice(comma + 1));
+            var bytes = new Uint8Array(binary.length);
+            for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+            blob = new Blob([bytes], { type: mime });
+        }
 
-        var url = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }));
+        var url = URL.createObjectURL(blob);
         var link = document.createElement('a');
         link.href = url;
         link.download = name;
@@ -795,7 +1271,7 @@
                 setStatus('Copied to the clipboard.');
             })
             .catch(function (err) {
-                setStatus('Copy failed: ' + messageOf(err), 'error');
+                setStatus('Copy failed: ' + messageOf(err) + '. Try again.', 'error');
             });
     }
 
@@ -818,17 +1294,30 @@
 
     var dragDepth = 0;
 
+    function dragHasFiles(event) {
+        var types = event.dataTransfer && event.dataTransfer.types;
+        return !!types && Array.prototype.indexOf.call(types, 'Files') >= 0;
+    }
+
+    function overStage(event) {
+        var target = event.target;
+        return !!target && typeof target.nodeType === 'number' && el.stage.contains(target);
+    }
+
+    function clearDropTarget() {
+        dragDepth = 0;
+        el.stage.classList.remove('drop-active');
+    }
+
     function onDragEnter(event) {
-        if (!event.dataTransfer) return;
-        if (Array.prototype.indexOf.call(event.dataTransfer.types || [], 'Files') < 0) return;
+        if (!dragHasFiles(event)) return;
         event.preventDefault();
         dragDepth += 1;
         el.stage.classList.add('drop-active');
     }
 
     function onDragOver(event) {
-        if (!event.dataTransfer) return;
-        if (Array.prototype.indexOf.call(event.dataTransfer.types || [], 'Files') < 0) return;
+        if (!dragHasFiles(event)) return;
         event.preventDefault();
         event.dataTransfer.dropEffect = 'copy';
     }
@@ -839,12 +1328,42 @@
     }
 
     function onDrop(event) {
-        dragDepth = 0;
-        el.stage.classList.remove('drop-active');
+        clearDropTarget();
         if (!event.dataTransfer || !event.dataTransfer.files.length) return;
 
         event.preventDefault();
         loadFile(event.dataTransfer.files[0]);
+    }
+
+    function onWindowDragEnter(event) {
+        if (!dragHasFiles(event)) return;
+        event.preventDefault();
+    }
+
+    function onWindowDragOver(event) {
+        if (!dragHasFiles(event)) return;
+        event.preventDefault();
+        if (!overStage(event)) event.dataTransfer.dropEffect = 'none';
+    }
+
+    function onWindowDragLeave(event) {
+        if (event.clientX > 0 && event.clientY > 0 &&
+            event.clientX < window.innerWidth && event.clientY < window.innerHeight) return;
+        clearDropTarget();
+    }
+
+    function onWindowDrop(event) {
+        var files = event.dataTransfer && event.dataTransfer.files;
+        clearDropTarget();
+        if (!dragHasFiles(event) && !(files && files.length)) return;
+
+        event.preventDefault();
+
+        if (overStage(event)) return;
+
+        if (!state.rendering && !state.previewing) {
+            setStatus('Drop an image on the stage.');
+        }
     }
 
     function onKeyDown(event) {
@@ -856,6 +1375,11 @@
         } else if (modifier && (event.key === 'o' || event.key === 'O')) {
             event.preventDefault();
             openImage();
+        } else if (event.key === 'Escape') {
+            if (!(el.about && el.about.open)) cancelWork();
+        } else if (event.key === 'Enter' &&
+            (event.target === el.canvas || event.target === document.body)) {
+            exportImage();
         }
     }
 
@@ -863,6 +1387,7 @@
         el.openBtn.addEventListener('click', openImage);
         el.saveBtn.addEventListener('click', exportImage);
         el.copyBtn.addEventListener('click', copyImage);
+        if (el.cancelBtn) el.cancelBtn.addEventListener('click', cancelWork);
 
         el.fileInput.addEventListener('change', function (event) {
             var files = event.target.files;
@@ -874,6 +1399,7 @@
             input.addEventListener('input', function () {
                 values[input.dataset.filter] = input.value;
                 syncOutput(input);
+                schedulePreviewAndSettle();
             });
             input.addEventListener('change', function () {
                 values[input.dataset.filter] = input.value;
@@ -883,7 +1409,10 @@
         });
 
         [el.jpegTimes, el.jpegQuality].forEach(function (input) {
-            input.addEventListener('input', function () { syncOutput(input); });
+            input.addEventListener('input', function () {
+                syncOutput(input);
+                schedulePreviewAndSettle();
+            });
             input.addEventListener('change', function () {
                 syncOutput(input);
                 requestRender();
@@ -897,13 +1426,17 @@
             });
         });
 
+
         el.unlock.addEventListener('change', function () {
             syncPanels();
             requestRender();
         });
 
         [el.strength, el.radius].forEach(function (input) {
-            input.addEventListener('input', function () { syncOutput(input); });
+            input.addEventListener('input', function () {
+                syncOutput(input);
+                schedulePreviewAndSettle();
+            });
             input.addEventListener('change', function () {
                 syncOutput(input);
                 requestRender();
@@ -930,6 +1463,10 @@
         el.stage.addEventListener('dragover', onDragOver);
         el.stage.addEventListener('dragleave', onDragLeave);
         el.stage.addEventListener('drop', onDrop);
+        window.addEventListener('dragenter', onWindowDragEnter);
+        window.addEventListener('dragover', onWindowDragOver);
+        window.addEventListener('dragleave', onWindowDragLeave);
+        window.addEventListener('drop', onWindowDrop);
         window.addEventListener('keydown', onKeyDown);
 
         window.addEventListener('resize', requestLayout);
@@ -951,7 +1488,7 @@
 
     function init() {
         if (!ctx) {
-            setStatus('This build needs a browser with canvas support.', 'error');
+            setStatus('This build needs a browser with canvas support. Try a current browser.', 'error');
             return;
         }
 

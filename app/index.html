@@ -16,6 +16,9 @@
     <header class="topbar">
         <h1 class="app-title">Bytefry</h1>
         <div class="topbar-actions">
+            <button type="button" class="btn icon-btn" id="undo-btn" aria-label="Undo" title="Undo (Ctrl+Z)" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
+            <button type="button" class="btn icon-btn" id="redo-btn" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5 5.5 5.5 0 0 0 9.5 20H13"/></svg></button>
+            <button type="button" class="btn icon-btn" id="reset-btn" aria-label="Reset all adjustments" title="Reset all adjustments" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg></button>
             <button type="button" class="btn" id="open-btn" title="Open an image (Ctrl+O)">Open image</button>
             <button type="button" class="btn" id="copy-btn" title="Copy the result to the clipboard"
                 hidden>Copy</button>

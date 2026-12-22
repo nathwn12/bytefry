@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.3] - 2026-12-22
+
+Small icon-only Undo, Redo and Reset buttons with settled-snapshot
+history (Reset is itself undoable), plus a corrected after-cancel
+guidance message. The stale bench baseline fixture is refrozen to the
+0.2.2 shipped app so `tests/bench.mjs` compares like-for-like again.
+
 ## [0.2.2] - 2026-12-22
 
 WebView2 update, charcoal palette pass and cancel controls. The desktop host

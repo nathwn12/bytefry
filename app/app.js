@@ -18,6 +18,7 @@
     var KEY_RENDER_DELAY = 320;
     var PREVIEW_MAX_EDGE = 800;
     var SETTLE_DELAY_MS = 150;
+    var HISTORY_CAP = 20;
 
     var ABORTED = { aborted: true };
 
@@ -37,6 +38,9 @@
         progress: byId('progress'),
         cancelBtn: byId('cancel-btn'),
         openBtn: byId('open-btn'),
+        undoBtn: byId('undo-btn'),
+        redoBtn: byId('redo-btn'),
+        resetBtn: byId('reset-btn'),
         copyBtn: byId('copy-btn'),
         saveBtn: byId('dl-btn'),
         aboutBtn: byId('about-btn'),
@@ -227,7 +231,9 @@
             return false;
         }
         if (!state.hasRendered) {
-            setStatus('Nothing to export yet. Open an image first.');
+            setStatus(state.loaded
+                ? 'Nothing to export yet. Change a setting to render again.'
+                : 'Nothing to export yet. Open an image first.');
             return false;
         }
         return true;
@@ -832,6 +838,7 @@
         window.clearTimeout(keyRenderTimer);
         keyRenderTimer = 0;
         if (state.loading) {
+            applyingHistory = false;
             state.loadToken += 1;
             state.loading = false;
             resetPreviewRequests();
@@ -843,6 +850,7 @@
             return;
         }
         if (state.rendering) {
+            applyingHistory = false;
             state.token += 1;
             state.pending = false;
             state.previewPending = false;
@@ -858,6 +866,161 @@
             if (state.loaded && state.image) requestRender();
             else syncExportState();
         }
+    }
+
+    /*
+     * Settled-settings history for the current image.
+     *
+     * One snapshot is recorded when a render settles with settings different
+     * from the last settled snapshot; drag ticks only preview, so a drag is
+     * one entry, not one per tick. Undo and redo move snapshots between the
+     * stacks and re-render; a newly settled change clears the redo stack.
+     * Reset pushes the pre-reset settings first, so Undo restores them.
+     */
+    var undoStack = [];
+    var redoStack = [];
+    var currentSnapshot = null;
+    var applyingHistory = false;
+
+    function snapshotSettings() {
+        var filters = {};
+        filterInputs.forEach(function (input) {
+            filters[input.dataset.filter] = parseFloat(input.value);
+        });
+        return {
+            filters: filters,
+            jpegBefore: !!el.jpegBefore.checked,
+            jpegAfter: !!el.jpegAfter.checked,
+            jpegTimes: parseInt(el.jpegTimes.value, 10),
+            jpegQuality: parseFloat(el.jpegQuality.value),
+            bulgeUnlock: !!el.unlock.checked,
+            bulgeStrength: parseFloat(el.strength.value),
+            bulgeRadius: parseFloat(el.radius.value),
+            nubs: state.nubs.map(function (nub) { return { x: nub.x, y: nub.y }; })
+        };
+    }
+
+    function neutralSnapshot() {
+        return {
+            filters: { brightness: 0, contrast: 0, sharpen: 0, saturation: 0, noise: 0 },
+            jpegBefore: false,
+            jpegAfter: false,
+            jpegTimes: 0,
+            jpegQuality: 1,
+            bulgeUnlock: false,
+            bulgeStrength: 0,
+            bulgeRadius: 0,
+            nubs: []
+        };
+    }
+
+    function sameSnapshot(a, b) {
+        if (a === b) return true;
+        if (!a || !b) return false;
+        if (typeof a !== 'object' || typeof b !== 'object') return a === b;
+        if (Array.isArray(a) !== Array.isArray(b)) return false;
+        var keys = Object.keys(a);
+        if (keys.length !== Object.keys(b).length) return false;
+        return keys.every(function (key) { return sameSnapshot(a[key], b[key]); });
+    }
+
+    function syncHistoryButtons() {
+        if (el.undoBtn) el.undoBtn.disabled = !state.loaded || undoStack.length === 0;
+        if (el.redoBtn) el.redoBtn.disabled = !state.loaded || redoStack.length === 0;
+        if (el.resetBtn) el.resetBtn.disabled = !state.loaded;
+    }
+
+    function clearHistory() {
+        undoStack.length = 0;
+        redoStack.length = 0;
+        currentSnapshot = null;
+        applyingHistory = false;
+        syncHistoryButtons();
+    }
+
+    function recordSettledSnapshot() {
+        var snap = snapshotSettings();
+        if (applyingHistory) {
+            applyingHistory = false;
+            currentSnapshot = snap;
+            syncHistoryButtons();
+            return;
+        }
+        if (currentSnapshot && !sameSnapshot(snap, currentSnapshot)) {
+            undoStack.push(currentSnapshot);
+            while (undoStack.length > HISTORY_CAP) undoStack.shift();
+            redoStack.length = 0;
+        }
+        currentSnapshot = snap;
+        syncHistoryButtons();
+    }
+
+    function applySnapshot(snap) {
+        filterInputs.forEach(function (input) {
+            var name = input.dataset.filter;
+            if (snap.filters && name in snap.filters) {
+                input.value = snap.filters[name];
+                values[name] = input.value;
+                syncOutput(input);
+            }
+        });
+        el.jpegBefore.checked = !!snap.jpegBefore;
+        el.jpegAfter.checked = !!snap.jpegAfter;
+        el.jpegTimes.value = snap.jpegTimes;
+        el.jpegQuality.value = snap.jpegQuality;
+        syncOutput(el.jpegTimes);
+        syncOutput(el.jpegQuality);
+        el.unlock.checked = !!snap.bulgeUnlock;
+        el.strength.value = snap.bulgeStrength;
+        el.radius.value = snap.bulgeRadius;
+        syncOutput(el.strength);
+        syncOutput(el.radius);
+        clearNubs();
+        (snap.nubs || []).forEach(function (point) { createNub(point.x, point.y); });
+        syncPanels();
+        syncHistoryButtons();
+    }
+
+    function undoHistory() {
+        if (!state.loaded || state.loading || !undoStack.length) return;
+        redoStack.push(currentSnapshot || snapshotSettings());
+        while (redoStack.length > HISTORY_CAP) redoStack.shift();
+        var target = undoStack.pop();
+        applySnapshot(target);
+        currentSnapshot = target;
+        applyingHistory = true;
+        syncHistoryButtons();
+        requestRender();
+    }
+
+    function redoHistory() {
+        if (!state.loaded || state.loading || !redoStack.length) return;
+        undoStack.push(currentSnapshot || snapshotSettings());
+        while (undoStack.length > HISTORY_CAP) undoStack.shift();
+        var target = redoStack.pop();
+        applySnapshot(target);
+        currentSnapshot = target;
+        applyingHistory = true;
+        syncHistoryButtons();
+        requestRender();
+    }
+
+    function resetAllAdjustments() {
+        if (!state.loaded || !state.image || state.loading) return;
+        var pre = snapshotSettings();
+        var neutral = neutralSnapshot();
+        if (sameSnapshot(pre, neutral)) {
+            setStatus('Already at neutral defaults.');
+            return;
+        }
+        undoStack.push(pre);
+        while (undoStack.length > HISTORY_CAP) undoStack.shift();
+        redoStack.length = 0;
+        applySnapshot(neutral);
+        currentSnapshot = neutral;
+        applyingHistory = true;
+        syncHistoryButtons();
+        requestRender();
     }
 
     function requestRender() {
@@ -893,6 +1056,7 @@
                     return;
                 }
                 failed = true;
+                applyingHistory = false;
                 state.hasRendered = false;
                 if (window.console) console.error(err);
                 setStatus('Processing failed: ' + messageOf(err) + '. Change a setting to render again.', 'error');
@@ -909,6 +1073,7 @@
 
                 if (!aborted && !failed && job.token === state.token) {
                     state.hasRendered = true;
+                    recordSettledSnapshot();
                     if (!el.status.getAttribute('data-kind')) setStatus('Done');
                 }
 
@@ -1009,6 +1174,7 @@
 
         try {
             clearNubs();
+            clearHistory();
 
             var ratio = naturalWidth / naturalHeight;
             el.canvas.width = naturalWidth;
@@ -1375,6 +1541,15 @@
         } else if (modifier && (event.key === 'o' || event.key === 'O')) {
             event.preventDefault();
             openImage();
+        } else if (modifier && (event.key === 'z' || event.key === 'Z')) {
+            if (el.about && el.about.open) return;
+            event.preventDefault();
+            if (event.shiftKey) redoHistory();
+            else undoHistory();
+        } else if (modifier && (event.key === 'y' || event.key === 'Y')) {
+            if (el.about && el.about.open) return;
+            event.preventDefault();
+            redoHistory();
         } else if (event.key === 'Escape') {
             if (!(el.about && el.about.open)) cancelWork();
         } else if (event.key === 'Enter' &&
@@ -1385,6 +1560,9 @@
 
     function bind() {
         el.openBtn.addEventListener('click', openImage);
+        if (el.undoBtn) el.undoBtn.addEventListener('click', undoHistory);
+        if (el.redoBtn) el.redoBtn.addEventListener('click', redoHistory);
+        if (el.resetBtn) el.resetBtn.addEventListener('click', resetAllAdjustments);
         el.saveBtn.addEventListener('click', exportImage);
         el.copyBtn.addEventListener('click', copyImage);
         if (el.cancelBtn) el.cancelBtn.addEventListener('click', cancelWork);
@@ -1500,6 +1678,7 @@
         syncPanels();
         syncHostUi();
         syncExportState();
+        syncHistoryButtons();
         bind();
     }
 
