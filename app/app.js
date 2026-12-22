@@ -35,6 +35,7 @@
         nubs: byId('nubs'),
         empty: byId('stage-empty'),
         progress: byId('progress'),
+        cancelBtn: byId('cancel-btn'),
         openBtn: byId('open-btn'),
         copyBtn: byId('copy-btn'),
         saveBtn: byId('dl-btn'),
@@ -191,6 +192,7 @@
 
     function setBusy(busy) {
         el.progress.hidden = !busy;
+        if (el.cancelBtn) el.cancelBtn.hidden = !busy;
         el.frame.classList.toggle('busy', busy);
         el.stage.setAttribute('aria-busy', busy ? 'true' : 'false');
     }
@@ -225,7 +227,7 @@
             return false;
         }
         if (!state.hasRendered) {
-            setStatus('Nothing to export yet.');
+            setStatus('Nothing to export yet. Open an image first.');
             return false;
         }
         return true;
@@ -316,7 +318,7 @@
         el.unlock.checked = false;
         el.unlock.disabled = true;
         syncPanels();
-        setStatus('Bulge needs WebGL, which is unavailable here.', 'error');
+        setStatus('Bulge needs WebGL, which is unavailable here. Bulge is off; other filters still work.', 'error');
         if (window.console) console.warn('bulge disabled:', err);
     }
 
@@ -747,16 +749,24 @@
         }
     }
 
+    var seamCanvas = null;
+    var seamCtx = null;
+
     function drawEdgeSeam() {
         if (el.canvas.height < 3) return;
-        var copy = document.createElement('canvas');
-        copy.width = el.canvas.width;
-        copy.height = el.canvas.height;
-        copy.getContext('2d').drawImage(el.canvas, 0, 0);
+        if (!seamCanvas) {
+            seamCanvas = document.createElement('canvas');
+            seamCtx = seamCanvas.getContext('2d');
+        }
+        if (seamCanvas.width !== el.canvas.width || seamCanvas.height !== el.canvas.height) {
+            seamCanvas.width = el.canvas.width;
+            seamCanvas.height = el.canvas.height;
+        }
+        seamCtx.drawImage(el.canvas, 0, 0);
         ctx.clearRect(0, 0, el.canvas.width, 1);
-        ctx.drawImage(copy, 0, 0, el.canvas.width, 2, 0, -1, el.canvas.width, 2);
+        ctx.drawImage(seamCanvas, 0, 0, el.canvas.width, 2, 0, -1, el.canvas.width, 2);
         ctx.clearRect(0, el.canvas.height - 1, el.canvas.width, 1);
-        ctx.drawImage(copy, 0, el.canvas.height - 2, el.canvas.width, 1, 0, el.canvas.height - 1, el.canvas.width, 1);
+        ctx.drawImage(seamCanvas, 0, el.canvas.height - 2, el.canvas.width, 1, 0, el.canvas.height - 1, el.canvas.width, 1);
     }
 
     async function crushPass(job) {
@@ -817,6 +827,39 @@
         job.check();
     }
 
+    function cancelWork() {
+        if (el.about && el.about.open) return;
+        window.clearTimeout(keyRenderTimer);
+        keyRenderTimer = 0;
+        if (state.loading) {
+            state.loadToken += 1;
+            state.loading = false;
+            resetPreviewRequests();
+            setBusy(false);
+            syncExportState();
+            setStatus(state.loaded
+                ? 'Rendering cancelled. Change a setting to render again.'
+                : 'Loading cancelled. Open an image to try again.');
+            return;
+        }
+        if (state.rendering) {
+            state.token += 1;
+            state.pending = false;
+            state.previewPending = false;
+            state.hasRendered = false;
+            cancelSettle();
+            cancelQueuedPreview();
+            syncExportState();
+            setStatus('Rendering cancelled. Change a setting to render again.');
+            return;
+        }
+        if (state.previewing || state.previewDirty) {
+            resetPreviewRequests();
+            if (state.loaded && state.image) requestRender();
+            else syncExportState();
+        }
+    }
+
     function requestRender() {
         if (!state.loaded || !state.image) return;
 
@@ -852,7 +895,7 @@
                 failed = true;
                 state.hasRendered = false;
                 if (window.console) console.error(err);
-                setStatus('Processing failed: ' + messageOf(err), 'error');
+                setStatus('Processing failed: ' + messageOf(err) + '. Change a setting to render again.', 'error');
             })
             .then(function () {
                 state.rendering = false;
@@ -913,6 +956,7 @@
         state.loading = true;
 
         syncExportState();
+        setBusy(true);
         setStatus('Loading image…');
 
         return state.loadToken;
@@ -925,8 +969,9 @@
             if (token !== state.loadToken) return;
 
             state.loading = false;
+            setBusy(false);
             syncExportState();
-            setStatus('Could not load that image: ' + messageOf(err), 'error');
+            setStatus('Could not load that image: ' + messageOf(err) + '. Try another image.', 'error');
         });
     }
 
@@ -953,7 +998,8 @@
             state.hasRendered = false;
             state.token += 1;
             state.loading = false;
-            setStatus('Image too large: it exceeds the ' + MAX_CANVAS_PIXELS + ' pixel limit.', 'error');
+            setBusy(false);
+            setStatus('Image too large: it exceeds the ' + MAX_CANVAS_PIXELS + ' pixel limit. Try a smaller image.', 'error');
             syncExportState();
             return;
         }
@@ -976,7 +1022,9 @@
             ctx.drawImage(loaded, 0, 0, el.canvas.width, el.canvas.height);
 
             state.cam = (typeof Caman === 'function')
-                ? Caman(el.canvas, function () { requestRender(); })
+                ? Caman(el.canvas, function () {
+                    if (!token || token === state.loadToken) requestRender();
+                })
                 : null;
 
             if (el.preview && previewCtx) {
@@ -995,6 +1043,7 @@
             state.previewing = false;
             state.previewPending = false;
             state.previewCam = null;
+            setBusy(false);
             resetPreviewRequests();
             el.meta.textContent = describeImage(loaded, el.canvas);
             el.canvas.setAttribute('aria-label',
@@ -1002,7 +1051,7 @@
                 el.canvas.height + ' pixels. Open another image to try again.');
             syncExportState();
             layout();
-            setStatus('Could not prepare that image: ' + messageOf(err), 'error');
+            setStatus('Could not prepare that image: ' + messageOf(err) + '. Open another image to try again.', 'error');
             return;
         }
 
@@ -1033,7 +1082,7 @@
         layout();
 
         if (!state.cam) {
-            setStatus('CamanJS failed to load; applying JPEG only.', 'error');
+            setStatus('CamanJS failed to load; applying JPEG only. Reload the app if filters do not work.', 'error');
             requestRender();
         } else {
             setStatus('Rendering');
@@ -1067,7 +1116,7 @@
         var looksLikeImage = /^image\//.test(file.type || '') ||
             /\.(png|jpe?g|jfif|gif|webp|bmp|avif|tiff?)$/i.test(file.name || '');
         if (!looksLikeImage) {
-            setStatus('That file is not an image.', 'error');
+            setStatus('That file is not an image. Choose an image file.', 'error');
             return;
         }
 
@@ -1105,7 +1154,7 @@
                     return null;
                 })
                 .catch(function (err) {
-                    setStatus('Open failed: ' + messageOf(err), 'error');
+                    setStatus('Open failed: ' + messageOf(err) + '. Try again.', 'error');
                 });
             return;
         }
@@ -1177,7 +1226,7 @@
                 }
                 setStatus('Saved ' + shortName(result.path || name));
             }).catch(function (err) {
-                setStatus('Save failed: ' + messageOf(err), 'error');
+                setStatus('Save failed: ' + messageOf(err) + '. Try again.', 'error');
             });
             return;
         }
@@ -1222,7 +1271,7 @@
                 setStatus('Copied to the clipboard.');
             })
             .catch(function (err) {
-                setStatus('Copy failed: ' + messageOf(err), 'error');
+                setStatus('Copy failed: ' + messageOf(err) + '. Try again.', 'error');
             });
     }
 
@@ -1326,6 +1375,11 @@
         } else if (modifier && (event.key === 'o' || event.key === 'O')) {
             event.preventDefault();
             openImage();
+        } else if (event.key === 'Escape') {
+            if (!(el.about && el.about.open)) cancelWork();
+        } else if (event.key === 'Enter' &&
+            (event.target === el.canvas || event.target === document.body)) {
+            exportImage();
         }
     }
 
@@ -1333,6 +1387,7 @@
         el.openBtn.addEventListener('click', openImage);
         el.saveBtn.addEventListener('click', exportImage);
         el.copyBtn.addEventListener('click', copyImage);
+        if (el.cancelBtn) el.cancelBtn.addEventListener('click', cancelWork);
 
         el.fileInput.addEventListener('change', function (event) {
             var files = event.target.files;
@@ -1433,7 +1488,7 @@
 
     function init() {
         if (!ctx) {
-            setStatus('This build needs a browser with canvas support.', 'error');
+            setStatus('This build needs a browser with canvas support. Try a current browser.', 'error');
             return;
         }
 

@@ -10,9 +10,9 @@ the build copies it into the distributable.
 
 | | |
 | --- | --- |
-| Host version | 0.1.3 (`MemeFryer.Desktop.csproj`); the executable is `Bytefry.exe` |
+| Host version | 0.2.2 (`MemeFryer.Desktop.csproj`); the executable is `Bytefry.exe` |
 | Target | `net10.0-windows`, WinForms, x64 |
-| Embedded engine | `Microsoft.Web.WebView2` 1.0.4314.35 (NuGet, pinned) |
+| Embedded engine | `Microsoft.Web.WebView2` 1.0.4402.50 (NuGet, pinned) |
 | Runtime requirement | Microsoft Edge WebView2 Runtime (present on Windows 11; `157.0.4341.46` on the build machine) |
 | Licence | GPL-3.0-only, matching `app/` — see `NOTICE.md` |
 
@@ -76,7 +76,7 @@ Observed on this machine, Release:
 
 | Build | `Bytefry.exe` | Total folder |
 | --- | --- | --- |
-| self-contained, single file, x64 (default) | 47.6 MB | 47.8 MB with `app/` |
+| self-contained, single file, x64 (default) | 47.4 MB | 47.6 MB with `app/` |
 | self-contained, single file, arm64 | 46.4 MB | 46.6 MB with `app/` |
 | framework-dependent, single file | 1.9 MB | 2.1 MB with `app/` |
 | Inno Setup installer (x64 payload) | — | 42.9 MB |
@@ -189,7 +189,7 @@ paints, sizes or hit-tests the non-client area — the suite fails if `FormBorde
 
 | Windows | What is asked for |
 | --- | --- |
-| 11, build 22000+ | `DWMWA_USE_IMMERSIVE_DARK_MODE` (20) with `DWMWA_CAPTION_COLOR` (35) and `DWMWA_TEXT_COLOR` (36), set to the app's own `--panel` `#0e131a` and `--text` `#e7eef7` |
+| 11, build 22000+ | `DWMWA_USE_IMMERSIVE_DARK_MODE` (20) with `DWMWA_CAPTION_COLOR` (35) and `DWMWA_TEXT_COLOR` (36), set to the app's own `--panel` `#121212` and `--text` `#eeeeee` |
 | 10 2004+, build 18985+ | attribute 20 only: a dark caption, with Windows' own frame and title colour |
 | 10 1809–1909, build 17763+ | attribute 19, the same flag before it was given a public number |
 | older | nothing at all: the caption stays as Windows drew it |

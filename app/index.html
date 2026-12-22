@@ -5,8 +5,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
-    <!-- Offline guard: nothing in this app may open a network connection. Scripts, styles,
-         images and the host bridge are local (self) or data:/blob: only. -->
+    <!-- Offline guard: nothing here opens a network connection; local (self) or data:/blob: only. -->
     <meta http-equiv="Content-Security-Policy"
         content="connect-src 'none'; form-action 'none'; object-src 'none'; base-uri 'none'">
     <title>Bytefry</title>
@@ -44,20 +43,12 @@
                     <div id="nubs" role="group" aria-label="Bulge points"></div>
                 </div>
             </div>
-            <!-- Visual affordance only while a file is dragged over the stage with an image
-                 already loaded; the empty state says where to drop. aria-hidden: a drag is a
-                 pointer gesture and the stage already carries aria-busy. -->
             <div class="drop-cue" aria-hidden="true"><span>Drop to open</span></div>
             <div class="progress" id="progress" hidden aria-hidden="true"><span></span></div>
+            <button type="button" class="btn cancel-btn" id="cancel-btn" hidden>Cancel</button>
         </section>
 
         <aside class="sidebar" aria-label="Controls">
-            <!-- id "Filters" kept from the original markup: it is the control surface for both
-                 the filter values and the JPEG / bulge options.
-                 The <output> readouts repeat the value the slider already exposes, so each one
-                 carries aria-live="off": the numbers stay in reading order but stop announcing on
-                 every pointer move. Each group is an h2 section, not a landmark — one "Controls"
-                 region is enough to navigate by. -->
             <div id="Filters">
                 <section class="group">
                     <h2 class="group-title">Filters</h2>
@@ -150,7 +141,7 @@
                     </div>
 
                     <div id="bulge_opts" hidden>
-                        <p class="hint" id="bulge_hint">
+                        <p class="hint">
                             Click the image to add a point. Drag it to move, click it to remove.
                             With a point focused: arrow keys nudge, <kbd>Delete</kbd> removes.
                         </p>
@@ -183,8 +174,6 @@
     <footer class="statusbar">
         <span class="status-line">
             <span class="status-text" id="statustext" role="status" aria-live="polite">Ready</span>
-            <!-- Step counter: changes on every JPEG pass, so it stays out of the
-                 live region and out of the accessibility tree. -->
             <span class="status-step" id="status-step" aria-hidden="true"></span>
         </span>
         <span class="meta" id="image-meta"></span>

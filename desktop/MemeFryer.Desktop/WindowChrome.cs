@@ -19,9 +19,9 @@ internal static class WindowChrome
 
     private const int ColorDefault = unchecked((int)0xFFFFFFFF);
 
-    internal static readonly Color CaptionColor = Color.FromArgb(0x0E, 0x13, 0x1A);
+    internal static readonly Color CaptionColor = Color.FromArgb(0x12, 0x12, 0x12);
 
-    internal static readonly Color CaptionTextColor = Color.FromArgb(0xE7, 0xEE, 0xF7);
+    internal static readonly Color CaptionTextColor = Color.FromArgb(0xEE, 0xEE, 0xEE);
 
     internal static ChromePlan Decide(Version version, bool highContrast)
     {

@@ -16,7 +16,7 @@ because it ships as one program with `app/`: one executable serving one bundle.
 
 | Component | Version | Licence | Use |
 | --- | --- | --- | --- |
-| Microsoft.Web.WebView2 (NuGet) | 1.0.4314.35 | BSD-style licence from Microsoft (`LICENSE.txt` in the package) | Hosts the bundled web app |
+| Microsoft.Web.WebView2 (NuGet) | 1.0.4402.50 | BSD-style licence from Microsoft (`LICENSE.txt` in the package) | Hosts the bundled web app |
 | Microsoft Edge WebView2 Runtime | installed on the machine, not redistributed | Microsoft licence | Embedded browser engine |
 | .NET 10 runtime | bundled only in the self-contained build of `Bytefry.exe` | MIT | Host runtime |
 | `app/vendor/caman.full.min.js` | shipped by the app lane | BSD-3-Clause, © 2010 Ryan LeFevre (text in `app/vendor/NOTICE`) | Image filters |

@@ -1131,10 +1131,10 @@ internal static class Program
 
         runner.Check("a caption colour reaches the window as Windows' COLORREF", () =>
         {
-            Runner.Require(ColorTranslator.ToWin32(WindowChrome.CaptionColor) == 0x001A130E,
-                $"the caption COLORREF is 0x{ColorTranslator.ToWin32(WindowChrome.CaptionColor):X8}, expected 0x001A130E");
-            Runner.Require(ColorTranslator.ToWin32(WindowChrome.CaptionTextColor) == 0x00F7EEE7,
-                $"the caption text COLORREF is 0x{ColorTranslator.ToWin32(WindowChrome.CaptionTextColor):X8}, expected 0x00F7EEE7");
+            Runner.Require(ColorTranslator.ToWin32(WindowChrome.CaptionColor) == 0x00121212,
+                $"the caption COLORREF is 0x{ColorTranslator.ToWin32(WindowChrome.CaptionColor):X8}, expected 0x00121212");
+            Runner.Require(ColorTranslator.ToWin32(WindowChrome.CaptionTextColor) == 0x00EEEEEE,
+                $"the caption text COLORREF is 0x{ColorTranslator.ToWin32(WindowChrome.CaptionTextColor):X8}, expected 0x00EEEEEE");
         });
 
         runner.Check("a window with no handle is reported, never thrown at", () =>

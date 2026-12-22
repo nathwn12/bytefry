@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.2] - 2026-12-22
+
+WebView2 update, charcoal palette pass and cancel controls. The desktop host
+version is 0.2.2.
+
+### Changed
+
+- The WebView2 package is updated from 1.0.4314.35 to 1.0.4402.50.
+- Charcoal neutral palette with violet as the sole accent, 36px controls,
+  6px corners and 8px spacing; the native caption follows `--panel` and
+  `--text` from the page styles.
+- A Cancel button and Esc now cancel a load or render, Enter on the canvas
+  saves, and error messages state the next step.
+- The JPEG seam pass reuses one scratch canvas instead of allocating a
+  full-size canvas per pass. Output bytes are unchanged.
+
 ## [0.2.1] - 2026-12-10
 
 Slider and bulge drags render through a preview proxy, and saves suggest a

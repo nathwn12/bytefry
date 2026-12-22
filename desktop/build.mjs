@@ -394,6 +394,7 @@ function main() {
 
   const publishArgs = [
     'publish',
+    '-m:2',
     project,
     '-c',
     options.configuration,
