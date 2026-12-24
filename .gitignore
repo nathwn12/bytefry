@@ -18,6 +18,9 @@ node_modules/
 __pycache__/
 *.pyc
 
+# Tear failure records (replay tokens already live in the test output)
+.tear-failures/
+
 # OS noise
 Thumbs.db
 desktop.ini
