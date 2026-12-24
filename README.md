@@ -10,7 +10,7 @@ Deep-fry an image on Windows: repeat JPEG crush, a bulge and five filters, all o
   <img src="assets/screenshot.png" width="640" alt="Bytefry editor showing the image drop area, filter sliders, JPEG settings and bulge control" />
 </p>
 
-## Install and use
+## Install
 
 Take the installer or the portable build from [releases](https://github.com/nathwn12/bytefry/releases/latest). The installer is per-user (no administrator rights) and registers the product in Apps & Features, which a newer version replaces and the uninstall entry removes. The portable zip must be unzipped and `Bytefry.exe` kept beside its `app\` folder. WebView2 Runtime is the only prerequisite (Windows 11 already has it); the .NET 10 runtime travels inside the executable.
 
@@ -27,7 +27,7 @@ Settings live in the window as sliders and checkboxes; there is no config file, 
 - Windows 10 or later, x64 or ARM64, with Microsoft Edge WebView2 Runtime.
 - Nothing is code-signed, so SmartScreen warns on a fresh download, and there is no auto-update.
 
-## Build
+## Development
 
 ```sh
 node desktop/build.mjs                 # portable build: desktop/dist/portable/Bytefry.exe with app/ beside it
@@ -39,8 +39,16 @@ node tests/run.mjs                     # headless web-layer suite (Chrome or Edg
 
 Building needs the .NET SDK 10 (and Inno Setup 6 only for the installer). The shipped version has one cell: the `<Version>` element in `desktop/MemeFryer.Desktop/MemeFryer.Desktop.csproj`. `desktop/build.mjs` reads it and passes it to the installer. See [`desktop/README.md`](desktop/README.md) for the host layout, bridge contract and host policy.
 
-## License
-
 GPL-3.0-only. See [LICENSE](LICENSE), with upstream attribution in [`app/ATTRIBUTION.md`](app/ATTRIBUTION.md).
 
-Built by nathwn12.
+## Status
+
+**Active** — maintained, issues welcome.
+
+## Links
+
+- [Issues](https://github.com/nathwn12/bytefry/issues)
+- [Releases](https://github.com/nathwn12/bytefry/releases)
+- [App README](app/README.md)
+- [Upstream attribution](app/ATTRIBUTION.md)
+- [GPL-3.0-only licence](LICENSE)
