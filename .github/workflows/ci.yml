@@ -67,6 +67,16 @@ jobs:
         with:
           node-version: lts/*
 
+      - name: Install dev tools
+        if: steps.scope.outputs.code == 'true'
+        shell: bash
+        run: npm ci
+
+      - name: Test the tear property
+        if: steps.scope.outputs.code == 'true'
+        shell: bash
+        run: npm run test:tear
+
       - name: Verify bundled CamanJS source
         if: steps.scope.outputs.code == 'true'
         shell: bash

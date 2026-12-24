@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "scripts": {
+    "test:tear": "node --test tests/tear-format.test.mjs"
+  },
+  "devDependencies": {
+    "@anomaly/tear": "^0.4.0"
+  }
+}
