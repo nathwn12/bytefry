@@ -1,23 +1,5 @@
 #!/usr/bin/env node
-/*
- * The web-layer suite: headless, no window, no dependency, no network.
- *
- *   node tests/run.mjs                 # every test, on the current app/
- *   node tests/run.mjs bulge-radius    # one test by name: drop-safety,
- *                                      # load-parity, export-lock,
- *                                      # export-failure, export-quality,
- *                                      # bulge-radius, history
- *   FRYER_APP_JS=<path> node tests/run.mjs
- *                                      # run the suite against another app.js,
- *                                      # which is how the checks are shown to
- *                                      # fail on the behaviour they describe
- *
- * This is the command CI should run. It contains no wall-clock assertions, so a
- * busy machine cannot turn it red. Speed is measured separately by
- * `node tests/bench.mjs`, which reports numbers and is not a gate.
- *
- * Exit code 0 means every check passed.
- */
+// FRYER_APP_JS=<path> node tests/run.mjs
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import { createHarness, testsRoot } from './lib/harness.mjs';
@@ -44,8 +26,6 @@ try {
     failures.push({ block: 'harness', name: 'browser launch', detail: stack[0], frame: stack[1] });
 }
 
-/* No browser means no block to run; the launch failure still reaches the
- * named-line and summary output below. */
 for (const test of harness ? selected : []) {
     const module = await import(pathToFileURL(join(testsRoot, `${test}.test.mjs`)).href);
     process.stdout.write(`\n${module.name}\n`);
@@ -71,7 +51,6 @@ for (const test of harness ? selected : []) {
     }
 }
 
-/* A named line per failure, so a red check can be triaged from the log alone. */
 for (const failure of failures) {
     const first = String(failure.detail || '').split('\n')[0];
     process.stdout.write(`not ok  ${failure.block}  ${failure.name}  -- ${first}\n`);

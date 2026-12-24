@@ -1,10 +1,3 @@
-/*
- * Shared setup for the web-layer suite and the benchmark.
- *
- * Builds a scratch tree, generates the fixtures, stages `app/` twice (once with
- * the current `app.js`, once with the baseline copy), serves it on loopback and
- * launches one headless browser. Callers must `await harness.close()`.
- */
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -24,8 +17,6 @@ export async function createHarness() {
 
     const browser = await launch();
 
-    /* The largest fixture has to be encoded by a real JPEG encoder, so it is
-     * made in the browser that runs the tests rather than shipped as a binary. */
     const encoder = await browser.openPage('about:blank');
     fixtures.push(await makePhotoJpeg(encoder, join(scratch, 'fixtures')));
     await encoder.close();

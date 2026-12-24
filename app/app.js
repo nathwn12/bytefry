@@ -868,15 +868,6 @@
         }
     }
 
-    /*
-     * Settled-settings history for the current image.
-     *
-     * One snapshot is recorded when a render settles with settings different
-     * from the last settled snapshot; drag ticks only preview, so a drag is
-     * one entry, not one per tick. Undo and redo move snapshots between the
-     * stacks and re-render; a newly settled change clears the redo stack.
-     * Reset pushes the pre-reset settings first, so Undo restores them.
-     */
     var undoStack = [];
     var redoStack = [];
     var currentSnapshot = null;

@@ -1,19 +1,3 @@
-/*
- * The in-page side of the timing and parity tests.
- *
- * Installed once per page, before any image is loaded, so the baseline script
- * and the current one are measured identically:
- *
- *   - `first visible` is the first animation frame after the drop that can see
- *     the app's own canvas receive a draw, which is the moment the user first
- *     has a picture (the app draws the scaled source there before it processes).
- *     The draw is observed by wrapping `drawImage`, which only records a
- *     timestamp; nothing about the app's behaviour changes.
- *   - `exportable` is the first frame at or after Save becomes enabled.
- *   - Randomness is replaced with a constant, so the per-pass JPEG quality
- *     jitter and Caman's noise filter are reproducible and the final canvas and
- *     the exported JPEG can be compared exactly between variants.
- */
 export const PROBE = `(() => {
   if (window.__t) return 'already installed';
 
@@ -23,9 +7,6 @@ export const PROBE = `(() => {
   const canvasEl = document.getElementById('canvas');
   const saveEl = document.getElementById('dl-btn');
 
-  /* Constant, not seeded: a sequence would make the output depend on how many
-   * values were drawn, so an aborted render would shift every later image. A
-   * constant keeps any one render reproducible on its own. */
   Math.random = function () { return 0.5; };
 
   const t = {
@@ -54,31 +35,21 @@ export const PROBE = `(() => {
   new MutationObserver(note).observe(stepEl, { childList: true, characterData: true, subtree: true });
   new MutationObserver(note).observe(saveEl, { attributes: true, attributeFilter: ['disabled'] });
 
-  // The first draw the app makes into its own canvas after a drop is the scaled
-  // source going up on screen.
   const realDrawImage = CanvasRenderingContext2D.prototype.drawImage;
   CanvasRenderingContext2D.prototype.drawImage = function () {
     if (this.canvas === canvasEl && t.load && !t.load.firstDrawAt) {
       t.load.firstDrawAt = performance.now();
-      /* Ordering, not timing: was the picture on the canvas while the result
-       * was still not exportable? That is the property a gate can hold. */
       t.load.drawWhileLocked = saveEl.disabled === true;
     }
     return realDrawImage.apply(this, arguments);
   };
 
-  /* Every encode taken from the app's canvas, so a test can say "the export
-   * path encoded nothing" without guessing from the screen. */
   const encodes = [];
   let failNextEncode = false;
   const realToDataURL = HTMLCanvasElement.prototype.toDataURL;
   HTMLCanvasElement.prototype.toDataURL = function (type, quality) {
     let row = null;
     if (this === canvasEl) {
-      /* The row is pushed before the failure, as it always was: a test that
-       * arms the encoder and sees it throw still records the attempt. The byte
-       * length is filled in once the encode returns, so a test can tell a
-       * recorded quality from one the encoder actually honoured. */
       row = [type || 'image/png', quality === undefined ? null : quality, 0];
       encodes.push(row);
     }
@@ -100,15 +71,6 @@ export const PROBE = `(() => {
   t.encodeList = function () { return JSON.stringify(encodes); };
   t.failNextEncode = function () { failNextEncode = true; return true; };
 
-  /* The bytes the save actually hands over, captured rather than assumed.
-   *
-   * The browser fallback builds a Blob from the encoded canvas and clicks a
-   * download link; the host branch passes its data URL to
-   * fryerHost.saveImage. Neither is exercised by looking at the encoder
-   * arguments: a save can ask for one quality and write another. armSave
-   * collects the Blob, savedPayload reads it back, and the anchor click is
-   * suppressed only while a save is armed, so no download runs and nothing
-   * outside a save changes. */
   let saveArmed = false;
   let savedBlob = null;
   const realCreateObjectURL = URL.createObjectURL;
@@ -137,8 +99,6 @@ export const PROBE = `(() => {
     return comma >= 0 ? text.slice(comma + 1) : '';
   }
 
-  /* The same canvas, encoded at a chosen quality: the reference a saved
-   * payload is compared against, taken from one canvas at one instant. */
   t.canvasEncode = function (quality) {
     const url = realToDataURL.call(canvasEl, 'image/jpeg', quality);
     const base64 = base64Of(url);
@@ -249,8 +209,6 @@ export const PROBE = `(() => {
     return JSON.stringify(size);
   };
 
-  /* CamanJS construction is the other way an adoption can fail after the canvas
-   * has already been resized and drawn. The wrapper keeps its properties. */
   let failCamanNext = false;
   if (typeof window.Caman === 'function') {
     const realCaman = window.Caman;
@@ -266,8 +224,6 @@ export const PROBE = `(() => {
   }
   t.failCaman = function () { failCamanNext = true; return true; };
 
-  /* A drop dispatched synchronously, so a test can inspect the state in the
-   * same task and see what the app locked before any decoding could happen. */
   t.dropBase64 = function (base64, name, mime) {
     const binary = atob(base64);
     const bytes = new Uint8Array(binary.length);
@@ -298,10 +254,6 @@ export const PROBE = `(() => {
   };
 
   document.getElementById('stage').addEventListener('drop', event => {
-    /* Read the clock here rather than trusting event.timeStamp: an event
-     * injected through DevTools does not necessarily carry a stamp on the
-     * page's time origin. This listener is on the capture path, so it runs
-     * before the app's own handler and within the same task. */
     t.drops.push({ at: performance.now(), stamp: event.timeStamp, trusted: event.isTrusted });
     if (t.load) t.load.dropAt = performance.now();
   }, true);
@@ -345,8 +297,6 @@ export const PROBE = `(() => {
     const load = t.load;
     const drop = t.drops[0] || { at: 0, trusted: false };
 
-    /* Milestones are taken at or after this load's own draw, so a status write
-     * left over from the previous image cannot be mistaken for this one's. */
     function afterDraw(text) {
       for (const row of t.timeline) {
         if (row[0] >= load.firstDrawAt && row[1] === text) return row[0];

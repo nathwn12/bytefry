@@ -1,23 +1,3 @@
-/*
- * What the export lock owes when something fails.
- *
- * Two paths, both deterministic and neither time-based:
- *
- *   1. A render that throws. The canvas is left holding whatever the failed
- *      pipeline managed to paint, so it is not a finished render and Save must
- *      stay locked. Marking it exportable lets the user save half-processed
- *      pixels and be told it worked.
- *
- *   2. A failed replacement while another replacement is still decoding. The
- *      canvas still holds the last good render, and two accepted files must not
- *      conspire to forget that: the older file is superseded, the newer one
- *      fails, and the good result has to come back rather than stay locked for
- *      the rest of the session.
- *
- * Failure is injected where a real one can happen (the canvas encoder throws)
- * and through the app's own file path (a file whose bytes are not an image), so
- * nothing here is a mock of the behaviour under test.
- */
 import { readFileSync } from 'node:fs';
 import { PROBE } from './lib/probe.mjs';
 
@@ -32,7 +12,6 @@ async function openInApp(browser, base) {
     try {
         await page.send('Page.setDownloadBehavior', { behavior: 'deny' });
     } catch (error) {
-        /* the lock is what is under test */
     }
     return page;
 }
@@ -117,7 +96,6 @@ export async function run({ browser, base, fixtures }) {
         detail: `encodes ${exportAttempt.encodes}, status "${exportAttempt.controls.status}"`
     });
 
-    /* The app has to be usable afterwards: the next good render unlocks it. */
     await page.evaluateJson(`(() => {
         const contrast = document.getElementById('f-contrast');
         contrast.value = String(Number(contrast.value) + 5);
@@ -147,7 +125,6 @@ export async function run({ browser, base, fixtures }) {
     const beforeMeta = await target.evaluate('document.getElementById("image-meta").textContent');
 
     const overlap = await target.evaluateJson(`(() => {
-        // Same task: the second file is accepted while the first is still decoding.
         window.__t.dropBase64(${JSON.stringify(photoBase64)}, 'photo-4032x3024.png', 'image/png');
         const lockedAfterFirst = JSON.parse(window.__t.controls());
         window.__t.dropBase64(${JSON.stringify(brokenBase64)}, 'broken.png', 'image/png');
@@ -182,7 +159,6 @@ export async function run({ browser, base, fixtures }) {
         detail: `status "${afterOverlap.controls.status}"`
     });
 
-    /* And the app still takes a new image afterwards. */
     await loadAndWait(target, photo);
     checks.push({
         name: 'a good load after the failure still works',
@@ -192,10 +168,6 @@ export async function run({ browser, base, fixtures }) {
     });
 
 
-    /* The sequence a reviewer named: a failed replacement restores export, then a
-     * render fails and leaves half-processed pixels on the canvas, then another
-     * replacement fails. Recovery belongs to the canvas that was on screen at the
-     * time; it must not survive the render that spoiled it. */
     const stale = await openInApp(browser, base);
     await loadAndWait(stale, small);
     const staleDigest = await stale.evaluate('window.__t.digest()');
@@ -279,10 +251,6 @@ export async function run({ browser, base, fixtures }) {
     await stale.close();
 
 
-    /* Adopting a decoded image resizes and redraws the canvas. The pristine JPEG
-     * encode and CamanJS's construction both run after that, and either can throw.
-     * When it does, the canvas holds a half-prepared image: the previous render is
-     * gone, so nothing on it may be exported. */
     for (const stage of ['caman initialization']) {
         const adoption = await openInApp(browser, base);
         await loadAndWait(adoption, small);
@@ -342,7 +310,6 @@ export async function run({ browser, base, fixtures }) {
         await adoption.close();
     }
 
-    /* The same failure on a first load, where there is no previous image at all. */
     const firstAdoption = await openInApp(browser, base);
     await firstAdoption.evaluate('window.__t.failCaman()');
     const firstAdoptionControls = await firstAdoption.evaluateJson(`(() => {

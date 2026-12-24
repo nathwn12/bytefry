@@ -1,19 +1,3 @@
-/*
- * Settled-settings history: undo, redo, reset.
- *
- * A snapshot is recorded when a render settles with different settings, so
- * a slider drag (preview ticks, one settle) is one history entry. Undo and
- * redo re-apply a snapshot and re-render; a newly settled change clears the
- * redo stack; reset pushes the pre-reset settings first, so Undo restores
- * them. The stack is capped, and a new image starts with an empty history.
- *
- * Nothing here measures wall-clock: every observation is a control value,
- * a button state, a status line or a canvas digest after a settled render.
- *
- * The last checks cover the cancel wording: after Esc cancels a render,
- * Ctrl+S must refuse with render-again guidance (the image is loaded), not
- * with "open an image first".
- */
 import { PROBE } from './lib/probe.mjs';
 
 async function openInApp(browser, base) {
@@ -203,8 +187,6 @@ export async function run({ browser, base, fixtures }) {
         detail: JSON.stringify({ resetUndone, sameDigest: resetUndoneDigest === digest18 })
     });
 
-    /* Esc in the same task that starts a long render: the cancel lands
-     * while the job is at its first await, deterministically mid-render. */
     await page.evaluate(`(() => {
         document.getElementById('jpeg-before').checked = true;
         const times = document.getElementById('jpeg_times');
@@ -222,8 +204,6 @@ export async function run({ browser, base, fixtures }) {
         detail: JSON.stringify(cancelled)
     });
 
-    /* The cancelled guidance is set synchronously; wait for the aborted
-     * job to settle (busy cleared) before probing the export lock. */
     await page.waitFor('document.getElementById("progress").hidden === true', 30000);
     const refused = await page.evaluateJson(`(() => {
         window.__t.pressSave();
@@ -237,7 +217,6 @@ export async function run({ browser, base, fixtures }) {
 
     await page.close();
 
-    /* The cap, on a fresh page so its history is its own. */
     const capPage = await openInApp(browser, base);
     await capPage.evaluate(`window.__t.beginLoad(${JSON.stringify(small.name)})`);
     await realDrag(capPage, await stagePoint(capPage), small.path);

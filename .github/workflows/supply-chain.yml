@@ -1,6 +1,5 @@
 name: supply-chain
 
-# Free-tier GitHub-hosted check on a public repository.
 on:
   schedule:
     - cron: "17 19 * * 0"
@@ -15,10 +14,6 @@ concurrency:
 
 jobs:
   audit:
-    # The desktop host targets net10.0-windows, so restore only works on
-    # Windows. A Linux runner fails with NETSDK1100 and this project sets
-    # EnableWindowsTargeting to false on purpose: it is a Windows app, so the
-    # audit runs where the app actually restores.
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -28,8 +23,6 @@ jobs:
       - name: Restore
         run: dotnet restore desktop/MemeFryer.Desktop/MemeFryer.Desktop.csproj
       - name: Audit dependencies
-        # Git Bash on the Windows image: the pipeline and grep test below are
-        # shell scripts, not PowerShell.
         shell: bash
         run: |
           dotnet list desktop/MemeFryer.Desktop/MemeFryer.Desktop.csproj package --vulnerable --include-transitive | tee audit.txt

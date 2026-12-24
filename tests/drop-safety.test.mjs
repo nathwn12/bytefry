@@ -1,18 +1,3 @@
-/*
- * Dropping a file anywhere but the stage.
- *
- * The stage is the only place that loads a file. Everywhere else the window has
- * to refuse the browser's default for a dropped file, which is to navigate to
- * it: in a plain browser that replaces the app and loses the render in
- * progress, and in the host the navigation is cancelled and the file is
- * swallowed with no feedback. These checks pin both halves — the drop the user
- * meant still loads, and the drop they missed is refused rather than acted on.
- *
- * Drops are dispatched twice over: as real input-level drags through CDP
- * `Input.dispatchDragEvent` (so the browser's own drag machinery runs), and as
- * untrusted `DragEvent`s, which is the only way to read `defaultPrevented` back
- * from the page.
- */
 import { basename } from 'node:path';
 import { PROBE } from './lib/probe.mjs';
 
@@ -38,7 +23,6 @@ function inside(rect, fx = 0.5, fy = 0.5) {
     return [Math.round(rect[0] + rect[2] * fx), Math.round(rect[1] + rect[3] * fy)];
 }
 
-/** A real drag: enter, move over, release. Returns nothing; the page decides. */
 async function realDrag(page, [x, y], filePath) {
     const data = dragData([filePath]);
     await page.send('Input.dispatchDragEvent', { type: 'dragEnter', x, y, data });
@@ -46,7 +30,6 @@ async function realDrag(page, [x, y], filePath) {
     await page.send('Input.dispatchDragEvent', { type: 'drop', x, y, data });
 }
 
-/** Loads an image through the real stage drop path and waits for a render. */
 async function loadOnStage(page, [x, y], filePath, label) {
     await page.evaluate(`window.__t.beginLoad(${JSON.stringify(label)})`);
     await realDrag(page, [x, y], filePath);
@@ -66,12 +49,8 @@ export async function run({ browser, base, appPath }) {
     const headerPoint = inside(geo.header, 0.5, 0.5);
     const stagePoint = inside(geo.stage, 0.5, 0.5);
 
-    // A file dragged over the sidebar must be shown as not droppable, not as a
-    // drop target that does nothing.
     await page.evaluate(`(() => {
         window.__dragSeen = [];
-        // Bubble phase on window, so this runs after the app's own window-level
-        // handlers and can read what they decided.
         window.addEventListener('dragenter', e => window.__dragSeen.push(['enter', e.defaultPrevented]));
         window.addEventListener('dragover', e => {
             window.__dragSeen.push(['over', e.defaultPrevented, e.dataTransfer.dropEffect]);
@@ -93,9 +72,6 @@ export async function run({ browser, base, appPath }) {
         detail: seen.map(row => row.join(':')).join(' | ')
     });
 
-    // An untrusted drop outside the stage: the page must call preventDefault on
-    // it. That is the whole guarantee — the default is the browser navigating
-    // away to the file.
     const outsideDrop = await page.evaluateJson(`(() => {
         const bytes = new Uint8Array(64);
         const file = new File([bytes], 'not-an-image.png', { type: 'image/png' });
@@ -135,7 +111,6 @@ export async function run({ browser, base, appPath }) {
         detail: `status "${outsideDrop.status}"`
     });
 
-    // A real drop on the stage still loads, renders and exports.
     await loadOnStage(page, stagePoint, appPath, 'stage drop');
     const loaded = await page.evaluateJson(`JSON.stringify({
         meta: document.getElementById('image-meta').textContent,
@@ -152,7 +127,6 @@ export async function run({ browser, base, appPath }) {
         detail: JSON.stringify(loaded)
     });
 
-    // The render in progress is the work a stray drop must not destroy.
     await realDrag(page, sidebarPoint, appPath);
     await new Promise(resolve => setTimeout(resolve, 250));
     const afterSidebar = await page.evaluateJson(`JSON.stringify({

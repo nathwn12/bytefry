@@ -1,17 +1,3 @@
-/*
- * The deterministic gate for the image load path.
- *
- * Nothing here measures wall-clock time. A busy runner must not turn any of
- * these red: every check is either an equality (the bytes, the pass count) or
- * an ordering (the picture is on the canvas before the result is exportable, a
- * drop is trusted, Save is locked while the pipeline runs). Speed is measured by
- * `tests/bench.mjs`, which is opt-in and reports rather than gates.
- *
- * The baseline script in `tests/fixtures/app-baseline.js` is a frozen snapshot
- * of the 0.2.2 shipped app.js (see tests/bench.mjs); this suite checks the
- * current script's properties directly and uses the baseline only through
- * the harness staging, while bench.mjs compares bytes against it.
- */
 import { PROBE } from './lib/probe.mjs';
 
 function dragData(paths) {
@@ -40,7 +26,6 @@ async function openInApp(browser, base, variant) {
     return page;
 }
 
-/** One load in a fresh page: real drop, wait for exportable, hash the result. */
 async function loadCold(browser, base, variant, fixture) {
     const page = await openInApp(browser, base, variant);
     const point = await stagePoint(page);
@@ -102,8 +87,6 @@ export async function run({ browser, base, fixtures, baselineScript }) {
         });
     }
 
-    /* A second image dropped while the first is still processing must leave the
-     * second image's result, not a mixture and not an abandoned render. */
     const page = await openInApp(browser, base, 'current');
     const point = await stagePoint(page);
     const big = fixtures[fixtures.length - 1];
@@ -126,8 +109,6 @@ export async function run({ browser, base, fixtures, baselineScript }) {
 
     await page.evaluate(`window.__t.beginLoad('superseded')`);
     await realDrag(page, point, big.path);
-    /* Wait for that render to have started, not for a stopwatch: this is the
-     * only precondition the replacement below depends on. */
     let midRender = true;
     try {
         await page.waitFor('window.__t.load && window.__t.load.renderStarted === true', 30000);

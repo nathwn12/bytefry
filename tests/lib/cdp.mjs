@@ -1,12 +1,3 @@
-/*
- * A small Chrome DevTools Protocol client, so the web-layer tests need no
- * dependency and no visible window.
- *
- * It launches its own headless Chrome with a throwaway profile, talks to it over
- * the DevTools WebSocket, and gives one attached page plus three things a test
- * needs: `evaluate` (await a promise, return JSON), `cdp` (any protocol method,
- * page-scoped by default) and the raw event stream.
- */
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -96,9 +87,6 @@ export async function launch({ headless = true, width = 1280, height = 900 } = {
     let port = 0;
     while (Date.now() < deadline) {
         if (existsSync(portFile)) {
-            /* Chrome writes this file while it is still open for writing. On
-             * Windows the read can raise EBUSY or EPERM, and an early read can
-             * see only the port line. Both mean "not ready", not "failed". */
             try {
                 const [line, path] = readFileSync(portFile, 'utf8').split('\n');
                 const candidate = Number(line);
@@ -118,7 +106,6 @@ export async function launch({ headless = true, width = 1280, height = 900 } = {
         throw new Error(`the browser did not open a devtools port in ${LAUNCH_TIMEOUT_MS / 1000}s`);
     }
 
-    // The port file's second line is the browser endpoint path.
     const socketPath = readFileSync(portFile, 'utf8').split('\n')[1].trim();
     const socket = new WebSocket(`ws://127.0.0.1:${port}${socketPath}`);
     await new Promise((resolve, reject) => {
@@ -183,8 +170,6 @@ export async function launch({ headless = true, width = 1280, height = 900 } = {
                     await connection.send('Target.closeTarget', { targetId });
                 }
             };
-            // A target created with a URL is blank for a moment; anything run
-            // before its first document lands is thrown away by the navigation.
             if (url && url !== 'about:blank') {
                 await page.waitFor(`location.href === ${JSON.stringify(url)} && document.readyState === 'complete'`);
             }
@@ -193,9 +178,6 @@ export async function launch({ headless = true, width = 1280, height = 900 } = {
         async close() {
             try { socket.close(); } catch { /* already closed */ }
             child.kill();
-            // Chrome's children can hold profile files briefly after the parent exits.
-            // Wait for the exit, then retry only the throwaway delete: a profile that
-            // still cannot be removed after the retries is reported, not swallowed.
             if (child.exitCode === null && child.signalCode === null) {
                 await new Promise(resolve => {
                     const done = () => { clearTimeout(timer); resolve(); };

@@ -1,0 +1,52 @@
+name: release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-latest
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: lts/*
+      - name: Build release assets
+        shell: bash
+        run: node desktop/build.mjs --release --configuration Release
+      - name: Upsert rolling release on fixed tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="$(grep -o '<Version>[^<]*</Version>' desktop/MemeFryer.Desktop/MemeFryer.Desktop.csproj | sed -E 's/<\/?Version>//g')"
+          date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          notes="Bytefry $version (rolling build)
+
+          Commit: ${{ github.sha }}
+          Built: $date (UTC)
+
+          Download the installer or portable zip and run it. See README.md for usage."
+          if gh release view latest >/dev/null 2>&1; then
+            for asset in $(gh release view latest --json assets --jq '.assets[].name'); do
+              gh release delete-asset latest "$asset" --yes
+            done
+            gh release upload latest desktop/dist/release/* --clobber
+            gh release edit latest --title "Bytefry latest" --notes "$notes"
+          else
+            gh release create latest --title "Bytefry latest" --notes "$notes" desktop/dist/release/*
+          fi

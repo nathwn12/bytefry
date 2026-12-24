@@ -1,25 +1,3 @@
-/*
- * The export lock, at the moment a file is accepted.
- *
- * Dropping an image is asynchronous: the file has to be decoded before anything
- * is on the canvas. In that gap the canvas still holds the previous render, so
- * if the lock only engages when processing starts, Save and Ctrl+S export the
- * previous image — silently, and looking like the new one — while the new one is
- * still being decoded. This test drops a replacement and inspects the controls
- * in the same task as the drop, before any decoding can have finished.
- *
- * It also covers what the lock must not break:
- *
- *   - a file that cannot be decoded leaves the previous image and its result
- *     exactly as they were, and exportable again;
- *   - two images dropped in quick succession end on the second one, whatever
- *     order their decodes finish in;
- *   - the image that does load is byte-identical to a clean load of the same
- *     file, so the lock changes no output.
- *
- * Nothing here is time-based: every observation is a control state, a status
- * line, an encode count or a hash.
- */
 import { readFileSync } from 'node:fs';
 import { PROBE } from './lib/probe.mjs';
 
@@ -34,7 +12,6 @@ async function openInApp(browser, base) {
     try {
         await page.send('Page.setDownloadBehavior', { behavior: 'deny' });
     } catch (error) {
-        /* not every build exposes it; the lock is what is under test */
     }
     return page;
 }
@@ -59,7 +36,6 @@ async function waitForDone(page) {
     await page.waitFor('document.getElementById("statustext").textContent === "Done"', 30000);
 }
 
-/** A clean load of one fixture through the real drop path, and its hash. */
 async function cleanLoad(browser, base, fixture) {
     const page = await openInApp(browser, base);
     await page.evaluate(`window.__t.beginLoad(${JSON.stringify(fixture.name)})`);
@@ -91,7 +67,6 @@ export async function run({ browser, base, fixtures }) {
     await page.evaluate('window.__t.armEncodes()');
     const immediately = await page.evaluateJson(`(() => {
         window.__t.dropBase64(${JSON.stringify(photoBase64)}, 'photo-4032x3024.png', 'image/png');
-        // Same task as the drop: no decode can have completed yet.
         return window.__t.controls();
     })()`);
 

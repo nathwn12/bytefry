@@ -1,24 +1,5 @@
-/*
- * The bulge radius is a property of the image, not of the window.
- *
- * A bulge point is positioned in canvas pixels (`nub.x` is 0..canvas.width), and
- * glfx pinches the texture the canvas is, so the radius handed to `bulgePinch`
- * is in the same pixels. Deriving it from the canvas's displayed size instead
- * mixes the two coordinate systems: the same image, the same point and the same
- * radius slider then pinch different amounts of the picture, and a window that
- * is resized (or a stage laid out smaller) changes the rendered result while
- * every control stays where it was.
- *
- * The check is an equality: one image, one point, one slider, two display sizes,
- * identical pixels. A picture that did not change is only evidence if the bulge
- * changed it at all, so the bulge-off render is recorded as the anchor.
- *
- * No wall-clock assertion: renders are observed through the status line's own
- * transitions, counted by a MutationObserver installed in the page.
- */
 import { PROBE } from './lib/probe.mjs';
 
-/* Counts completed renders: a processing phase followed by "Done". */
 const RENDER_WATCH = `(() => {
     if (window.__watch) return 'already installed';
     const status = document.getElementById('statustext');
@@ -63,7 +44,6 @@ async function openInApp(browser, base) {
     try {
         await page.send('Page.setDownloadBehavior', { behavior: 'deny' });
     } catch (error) {
-        /* nothing downloads here */
     }
     return page;
 }
@@ -83,15 +63,6 @@ async function realDrag(page, [x, y], filePath) {
     await page.send('Input.dispatchDragEvent', { type: 'drop', x, y, data });
 }
 
-/**
- * The canvas's size once the app has stopped moving it.
- *
- * The stage is laid out by the app's own rAF-throttled `layout()`, which reads the stage area back,
- * so a change can take more than one pass to converge. Waiting only for "the width changed" can
- * therefore measure an intermediate pass, and a render scheduled in between finishes at a
- * different width than the one recorded — which is a race in the measurement, not in the app.
- * Three unchanged polls (60 ms) is the settled value.
- */
 async function settledDisplay(page) {
     await page.waitFor(`(() => {
         const width = document.getElementById('canvas').offsetWidth;
@@ -104,7 +75,6 @@ async function settledDisplay(page) {
     return page.evaluateJson(DISPLAY);
 }
 
-/** Runs one action that starts a render and waits for that render to finish. */
 async function nextRender(page, action) {
     const before = await page.evaluate('window.__watch.cycles');
     await page.evaluate(action);
@@ -126,7 +96,6 @@ export async function run({ browser, base, fixtures }) {
 
     const noBulge = await page.evaluate(PIXEL_DIGEST);
 
-    /* Bulge on, one point at the centre, the shipped strength and radius. */
     const loaded = await page.evaluateJson(`(() => {
         const strength = document.getElementById('global-str');
         const radius = document.getElementById('global-radius');
@@ -162,12 +131,6 @@ export async function run({ browser, base, fixtures }) {
         detail: JSON.stringify(atLoadSize.display)
     });
 
-    /* The same render, with the stage laid out at half the width it had. The
-     * stage area is what the app sizes the canvas from, so this is the window
-     * being smaller as far as the app is concerned: same image, same point,
-     * same strength, same radius slider value. Dispatching the slider's own
-     * change event, at its unchanged value, is how a re-render is asked for
-     * without any input changing. */
     const beforeShrink = await page.evaluateJson(DISPLAY);
     await page.evaluate(`(() => {
         const area = document.getElementById('stage-area');

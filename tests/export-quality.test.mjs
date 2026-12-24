@@ -1,31 +1,3 @@
-/*
- * What the save actually writes, at the quality the controls say.
- *
- * The Quality slider under JPEG runs from 0 to 0.5, so 0 is a value a user can
- * choose. A truthiness test on the parsed value treats it as "nothing chosen"
- * and saves a 0.8 file instead: the slider says 0, the file comes back at high
- * quality, and nothing reports it.
- *
- * Every claim here is about the saved payload, not about the encoder argument:
- *
- *   - the blob the browser fallback hands to its download link is read back and
- *     compared, byte for byte, with the same canvas encoded at the expected
- *     quality and at the 0.8 default;
- *   - the data URL the host branch passes to `fryerHost.saveImage` is compared
- *     the same way, so the route the desktop app uses is covered too.
- *
- * The comparisons are always against one canvas at one instant: the slider also
- * feeds the JPEG crush passes, so two saves of two different renders can differ
- * for a reason that has nothing to do with the save's quality. Each save is
- * followed immediately by the reference encodes, with no re-render between.
- *
- * The documented defaults are pinned as well, so a fix for 0 cannot quietly
- * move them: the slider's value while the after-filters pass is on, and 0.8
- * while it is off.
- *
- * No wall-clock assertion anywhere: renders are waited for on the status line,
- * and a save resolves through the app's own promise.
- */
 import { readFileSync } from 'node:fs';
 import { PROBE } from './lib/probe.mjs';
 
@@ -41,7 +13,6 @@ function isPng(prefix) {
     return String(prefix || '').startsWith(PNG_PREFIX);
 }
 
-/* Counts completed renders: a processing phase followed by "Done". */
 const RENDER_WATCH = `(() => {
     if (window.__watch) return 'already installed';
     const status = document.getElementById('statustext');
@@ -56,7 +27,6 @@ const RENDER_WATCH = `(() => {
     return 'installed';
 })()`;
 
-/** Runs an action that starts a render, and returns when that render is done. */
 async function afterRender(page, action) {
     const before = await page.evaluate('window.__watch.cycles');
     await page.evaluate(action);
@@ -71,7 +41,6 @@ async function openInApp(browser, base) {
     try {
         await page.send('Page.setDownloadBehavior', { behavior: 'deny' });
     } catch (error) {
-        /* the payload is captured in the page, so the download itself does not matter */
     }
     return page;
 }
@@ -108,11 +77,6 @@ async function setControl(page, id, value) {
     })()`);
 }
 
-/**
- * Saves through the browser fallback, then encodes the same canvas at the given
- * qualities. Returns the saved payload beside the references it is judged by;
- * nothing re-renders in between.
- */
 async function saveThroughFallback(page, qualities) {
     const saved = await page.evaluateJson(`(async () => {
         window.__t.armSave();
