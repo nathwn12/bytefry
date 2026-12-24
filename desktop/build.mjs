@@ -13,7 +13,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { readSelfCheckReport } from './selfcheck-report.mjs';
@@ -164,8 +164,18 @@ function sha256(file) {
   return createHash('sha256').update(readFileSync(file)).digest('hex');
 }
 
+// GNU tar reads an archive path such as D:\...zip as a remote host:path.
+// Run tar from the archive folder with a bare archive name, and pass -C a
+// relative forward-slash path, so no drive letter reaches tar. bsdtar accepts
+// the same relative form. A cross-drive relative() result stays absolute and
+// keeps working as a -C directory argument.
+function tarRelative(fromDir, toPath) {
+  return relative(fromDir, toPath).split(sep).join('/');
+}
+
 function zipEntries(file) {
-  const result = spawnSync('tar.exe', ['-tf', file], {
+  const result = spawnSync('tar.exe', ['-tf', basename(file)], {
+    cwd: dirname(file),
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
@@ -198,7 +208,12 @@ function buildPortableZip({ portable, file }) {
 
   step(`packing ${basename(file)} (tar.exe -a, entries at the archive root)`);
   rmSync(file, { force: true });
-  run('tar.exe', ['-a', '-c', '-f', file, '-C', portable, ...top], 'tar.exe');
+  run(
+    'tar.exe',
+    ['-a', '-c', '-f', basename(file), '-C', tarRelative(dirname(file), portable), ...top],
+    'tar.exe',
+    dirname(file),
+  );
 
   const entries = zipEntries(file);
   assertZipRoots(basename(file), entries, new Set(top));
@@ -210,7 +225,12 @@ function buildPortableZip({ portable, file }) {
   rmSync(proof, { recursive: true, force: true });
   mkdirSync(proof, { recursive: true });
   try {
-    run('tar.exe', ['-x', '-f', file, '-C', proof], 'tar.exe');
+    run(
+      'tar.exe',
+      ['-x', '-f', basename(file), '-C', tarRelative(dirname(file), proof)],
+      'tar.exe',
+      dirname(file),
+    );
     for (const relative of ['Bytefry.exe', 'NOTICE.md', 'app/index.html', 'app/styles.css']) {
       if (sha256(join(proof, relative)) !== sha256(join(portable, relative))) {
         fail(`the portable zip does not round-trip ${relative}`);
