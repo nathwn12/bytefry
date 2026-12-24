@@ -26,6 +26,11 @@ const iconFile = join(projectDir, 'Assets', 'MemeFryer.ico');
 const noticeFile = join(desktopDir, 'NOTICE.md');
 const appSrc = join(repoRoot, 'app');
 const stage = join(desktopDir, 'obj', 'stage');
+// A bare tar.exe resolves through PATH, where Git Bash puts GNU tar first.
+// GNU tar cannot list the zip archives this script produces and verifies, so
+// resolve the System32 bsdtar deterministically and fall back to PATH.
+const systemTar = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
+const tarExe = existsSync(systemTar) ? systemTar : 'tar.exe';
 
 const KNOWN = new Set([
   '--configuration',
@@ -174,7 +179,7 @@ function tarRelative(fromDir, toPath) {
 }
 
 function zipEntries(file) {
-  const result = spawnSync('tar.exe', ['-tf', basename(file)], {
+  const result = spawnSync(tarExe, ['-tf', basename(file)], {
     cwd: dirname(file),
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -209,7 +214,7 @@ function buildPortableZip({ portable, file }) {
   step(`packing ${basename(file)} (tar.exe -a, entries at the archive root)`);
   rmSync(file, { force: true });
   run(
-    'tar.exe',
+    tarExe,
     ['-a', '-c', '-f', basename(file), '-C', tarRelative(dirname(file), portable), ...top],
     'tar.exe',
     dirname(file),
@@ -226,7 +231,7 @@ function buildPortableZip({ portable, file }) {
   mkdirSync(proof, { recursive: true });
   try {
     run(
-      'tar.exe',
+      tarExe,
       ['-x', '-f', basename(file), '-C', tarRelative(dirname(file), proof)],
       'tar.exe',
       dirname(file),
