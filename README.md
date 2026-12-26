@@ -13,16 +13,7 @@
   <a href="https://github.com/nathwn12/bytefry/actions/workflows/ci.yml"><img src="https://github.com/nathwn12/bytefry/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
 </p>
 
-<p align="center">
-  <a href="#quick-start">Quick Start</a> ·
-  <a href="#why-bytefry">Why</a> ·
-  <a href="#features">Features</a> ·
-  <a href="#how-it-works">How it works</a> ·
-  <a href="#requirements">Requirements</a> ·
-  <a href="#development">Development</a> ·
-  <a href="#troubleshooting">Troubleshooting</a> ·
-  <a href="#license">License</a>
-</p>
+<p align="center"><a href="#quick-start">Quick Start</a> · <a href="#why-bytefry">Why</a> · <a href="#features">Features</a> · <a href="#how-it-works">How it works</a> · <a href="#requirements">Requirements</a> · <a href="#development">Development</a> · <a href="#troubleshooting">Troubleshooting</a> · <a href="#license">License</a></p>
 
 <p align="center">
   <img src="assets/screenshot.png" width="640" alt="Bytefry editor showing the image drop area, filter sliders, JPEG settings and bulge control" />
