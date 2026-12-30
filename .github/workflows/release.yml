@@ -13,7 +13,7 @@ concurrency:
 jobs:
   release:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -24,6 +24,30 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: lts/*
+      - name: Install dev tools
+        shell: bash
+        run: npm ci
+      - name: Test the tear property
+        shell: bash
+        run: npm run test:tear
+      - name: Verify bundled CamanJS source
+        shell: bash
+        run: node third_party/camanjs/verify.mjs
+      - name: Verify bundled glfx source
+        shell: bash
+        run: node third_party/glfx/verify.mjs
+      - name: Build the portable host
+        shell: bash
+        run: node desktop/build.mjs --configuration Release
+      - name: Test the host
+        shell: bash
+        run: node desktop/test.mjs --configuration Release
+      - name: Test the web layer
+        shell: bash
+        run: node tests/run.mjs
+      - name: Check documentation
+        shell: bash
+        run: node docs-check.mjs --strict
       - name: Build release assets
         shell: bash
         run: node desktop/build.mjs --release --configuration Release
