@@ -45,42 +45,97 @@ export const PROBE = `(() => {
   };
 
   const encodes = [];
+  const dataUrls = [];
   let failNextEncode = false;
+  let holdNextEncode = false;
+  let heldEncode = null;
+  let saveClicks = 0;
   const realToDataURL = HTMLCanvasElement.prototype.toDataURL;
   HTMLCanvasElement.prototype.toDataURL = function (type, quality) {
     let row = null;
     if (this === canvasEl) {
       row = [type || 'image/png', quality === undefined ? null : quality, 0];
       encodes.push(row);
+      dataUrls.push(row.slice());
     }
     const url = realToDataURL.apply(this, arguments);
     if (row) row[2] = url.length;
     return url;
   };
   const realToBlob = HTMLCanvasElement.prototype.toBlob;
-  HTMLCanvasElement.prototype.toBlob = function (callback) {
+  HTMLCanvasElement.prototype.toBlob = function (callback, type, quality) {
+    let row = null;
+    if (this === canvasEl) {
+      row = [type || 'image/png', quality === undefined ? null : quality, 0];
+      encodes.push(row);
+    }
+    const deliver = function (blob) {
+      if (row) row[2] = blob ? blob.size : 0;
+      if (typeof callback === 'function') callback(blob);
+    };
     if (failNextEncode) {
       failNextEncode = false;
-      queueMicrotask(() => callback(null));
+      queueMicrotask(() => deliver(null));
       return;
     }
-    return realToBlob.apply(this, arguments);
+    if (holdNextEncode) {
+      holdNextEncode = false;
+      let blobReady = false;
+      let readyBlob = null;
+      let released = false;
+      let resolveDone = null;
+      const done = new Promise(resolve => { resolveDone = resolve; });
+      const finish = function (blob) {
+        deliver(blob);
+        resolveDone(true);
+      };
+      heldEncode = {
+        release: function () {
+          if (!released) {
+            released = true;
+            if (blobReady) finish(readyBlob);
+          }
+          return done;
+        }
+      };
+      return realToBlob.call(this, function (blob) {
+        blobReady = true;
+        readyBlob = blob;
+        if (released) finish(blob);
+      }, type, quality);
+    }
+    return realToBlob.call(this, deliver, type, quality);
   };
-  t.armEncodes = function () { encodes.length = 0; return true; };
+  t.armEncodes = function () { encodes.length = 0; dataUrls.length = 0; return true; };
   t.encodeCount = function () { return encodes.length; };
   t.encodeList = function () { return JSON.stringify(encodes); };
+  t.dataUrlList = function () { return JSON.stringify(dataUrls); };
   t.failNextEncode = function () { failNextEncode = true; return true; };
+  t.holdNextEncode = function () { holdNextEncode = true; heldEncode = null; return true; };
+  t.releaseHeldEncode = function () {
+    if (!heldEncode) return Promise.resolve(false);
+    return heldEncode.release();
+  };
 
   let saveArmed = false;
   let savedBlob = null;
+  let savedWaiters = [];
   const realCreateObjectURL = URL.createObjectURL;
   URL.createObjectURL = function (blob) {
-    if (saveArmed && blob && String(blob.type || '').startsWith('image/')) savedBlob = blob;
+    if (saveArmed && blob && String(blob.type || '').startsWith('image/')) {
+      savedBlob = blob;
+      const waiters = savedWaiters;
+      savedWaiters = [];
+      for (const waiter of waiters) waiter(savedBlob);
+    }
     return realCreateObjectURL.apply(URL, arguments);
   };
   const realAnchorClick = HTMLAnchorElement.prototype.click;
   HTMLAnchorElement.prototype.click = function () {
-    if (saveArmed) return undefined;
+    if (saveArmed) {
+      saveClicks += 1;
+      return undefined;
+    }
     return realAnchorClick.apply(this, arguments);
   };
 
@@ -117,16 +172,35 @@ export const PROBE = `(() => {
     return JSON.stringify({ prefix: text.slice(0, 32), bytes: base64.length, hash: hashText(base64) });
   };
 
+  function waitForSaved(timeoutMs) {
+    if (savedBlob) return Promise.resolve(savedBlob);
+    return new Promise(resolve => {
+      let settled = false;
+      const finish = function (blob) {
+        if (settled) return;
+        settled = true;
+        resolve(blob);
+      };
+      savedWaiters.push(finish);
+      setTimeout(() => finish(savedBlob), timeoutMs || 5000);
+    });
+  }
+
   t.armSave = function () {
     saveArmed = true;
     savedBlob = null;
+    savedWaiters = [];
+    saveClicks = 0;
     encodes.length = 0;
+    dataUrls.length = 0;
     return true;
   };
+  t.savedCaptured = function () { return savedBlob !== null; };
+  t.saveClicks = function () { return saveClicks; };
 
-  t.savedPayload = function () {
-    if (!savedBlob) return Promise.resolve(JSON.stringify({ ok: false }));
-    const blob = savedBlob;
+  t.savedPayload = async function () {
+    const blob = await waitForSaved();
+    if (!blob) return JSON.stringify({ ok: false });
     return new Promise(resolve => {
       const reader = new FileReader();
       reader.onload = () => {
@@ -188,23 +262,26 @@ export const PROBE = `(() => {
   };
 
   t.savedPixelsBase64 = async function () {
-    if (!savedBlob) return JSON.stringify({ ok: false });
-    const bitmap = await createImageBitmap(savedBlob);
+    const blob = await waitForSaved();
+    if (!blob) return JSON.stringify({ ok: false });
+    const bitmap = await createImageBitmap(blob);
     const pixels = pixelsOfBitmap(bitmap);
     if (typeof bitmap.close === 'function') bitmap.close();
-    return JSON.stringify({ ok: true, type: savedBlob.type, ...pixels });
+    return JSON.stringify({ ok: true, type: blob.type, ...pixels });
   };
 
   t.savedBytesBase64 = async function () {
-    if (!savedBlob) return JSON.stringify({ ok: false });
-    const bytes = new Uint8Array(await savedBlob.arrayBuffer());
-    return JSON.stringify({ ok: true, type: savedBlob.type, bytes: bytesToBase64(bytes) });
+    const blob = await waitForSaved();
+    if (!blob) return JSON.stringify({ ok: false });
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    return JSON.stringify({ ok: true, type: blob.type, bytes: bytesToBase64(bytes) });
   };
 
   t.savedSize = async function () {
-    if (!savedBlob) return JSON.stringify({ ok: false });
-    const bitmap = await createImageBitmap(savedBlob);
-    const size = { ok: true, type: savedBlob.type, width: bitmap.width, height: bitmap.height };
+    const blob = await waitForSaved();
+    if (!blob) return JSON.stringify({ ok: false });
+    const bitmap = await createImageBitmap(blob);
+    const size = { ok: true, type: blob.type, width: bitmap.width, height: bitmap.height };
     if (typeof bitmap.close === 'function') bitmap.close();
     return JSON.stringify(size);
   };
