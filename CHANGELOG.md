@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.2.4] - 2026-12-30
 
-Treated exports and clipboard copies run asynchronously; the release workflow runs the full gate before building and uploading assets.
+Treated exports and clipboard copies run asynchronously; the release workflow runs the full gate and builds the installer alongside portable and source assets before uploading.
 
 ## [0.2.3] - 2026-12-22
 
