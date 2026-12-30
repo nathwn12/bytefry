@@ -15,9 +15,7 @@
 
     var MAX_CANVAS_PIXELS = 16777216;
     var NUB_CENTRE_OFFSET = 4;
-    var KEY_RENDER_DELAY = 320;
     var PREVIEW_MAX_EDGE = 800;
-    var SETTLE_DELAY_MS = 150;
     var HISTORY_CAP = 20;
 
     var ABORTED = { aborted: true };
@@ -391,7 +389,6 @@
     }
 
     var previewFrameId = 0;
-    var settleTimer = 0;
     var previewSeq = 0;
     var coveredSeq = 0;
     var queuedPreviewSeq = 0;
@@ -518,42 +515,20 @@
         });
     }
 
-    function requestPreviewBulge() {
+    function requestPreview() {
         previewSeq += 1;
         queuedPreviewSeq = previewSeq;
         if (state.loaded && state.image) {
+            state.previewDirty = true;
             state.previewing = true;
             syncExportState();
         }
         requestPreviewRender();
     }
 
-    function schedulePreviewAndSettle() {
-        if (!state.loaded || !state.image || !el.preview) return;
-        previewSeq += 1;
-        queuedPreviewSeq = previewSeq;
-        state.previewDirty = true;
-        state.previewing = true;
-        syncExportState();
-        var seq = previewSeq;
-        requestPreviewRender();
-        window.clearTimeout(settleTimer);
-        settleTimer = window.setTimeout(function () {
-            settleTimer = 0;
-            if (seq !== previewSeq || !state.previewDirty) return;
-            requestRender();
-        }, SETTLE_DELAY_MS);
-    }
-
-    function cancelSettle() {
-        window.clearTimeout(settleTimer);
-        settleTimer = 0;
-    }
-
     function resetPreviewRequests() {
         state.previewing = false;
         cancelQueuedPreview();
-        cancelSettle();
         hidePreview();
         previewSeq += 1;
         queuedPreviewSeq = previewSeq;
@@ -594,13 +569,6 @@
         else el.nubs.removeAttribute('aria-hidden');
     }
 
-    var keyRenderTimer = 0;
-
-    function scheduleRender() {
-        window.clearTimeout(keyRenderTimer);
-        keyRenderTimer = window.setTimeout(requestRender, KEY_RENDER_DELAY);
-    }
-
     function createNub(x, y) {
         var node = document.createElement('div');
         node.className = 'nub';
@@ -631,7 +599,7 @@
             nub.x = clamp((event.clientX - rect.left) / rect.width, 0, 1) * el.canvas.width;
             nub.y = clamp((event.clientY - rect.top) / rect.height, 0, 1) * el.canvas.height;
             placeNub(nub);
-            requestPreviewBulge();
+            requestPreview();
         });
 
         node.addEventListener('pointerup', function (event) {
@@ -673,8 +641,7 @@
 
             event.preventDefault();
             placeNub(nub);
-            requestPreviewBulge();
-            scheduleRender();
+            requestRender();
         });
 
         state.nubs.push(nub);
@@ -870,8 +837,6 @@
 
     function cancelWork() {
         if (el.about && el.about.open) return;
-        window.clearTimeout(keyRenderTimer);
-        keyRenderTimer = 0;
         var hadExport = state.exporting;
         if (hadExport) invalidateExport();
         if (state.loading) {
@@ -892,7 +857,6 @@
             state.pending = false;
             state.previewPending = false;
             state.hasRendered = false;
-            cancelSettle();
             cancelQueuedPreview();
             syncExportState();
             setStatus('Rendering cancelled. Change a setting to render again.');
@@ -1057,7 +1021,6 @@
         if (!state.loaded || !state.image) return;
 
         hidePreview();
-        cancelSettle();
         coveredSeq = previewSeq;
 
         if (state.rendering) {
@@ -1109,7 +1072,7 @@
 
                 if (state.previewPending) {
                     state.previewPending = false;
-                    requestPreviewBulge();
+                    requestPreview();
                 }
 
                 syncExportState();
@@ -1650,7 +1613,7 @@
             input.addEventListener('input', function () {
                 values[input.dataset.filter] = input.value;
                 syncOutput(input);
-                schedulePreviewAndSettle();
+                requestPreview();
             });
             input.addEventListener('change', function () {
                 values[input.dataset.filter] = input.value;
@@ -1662,7 +1625,7 @@
         [el.jpegTimes, el.jpegQuality].forEach(function (input) {
             input.addEventListener('input', function () {
                 syncOutput(input);
-                schedulePreviewAndSettle();
+                requestPreview();
             });
             input.addEventListener('change', function () {
                 syncOutput(input);
@@ -1686,7 +1649,7 @@
         [el.strength, el.radius].forEach(function (input) {
             input.addEventListener('input', function () {
                 syncOutput(input);
-                schedulePreviewAndSettle();
+                requestPreview();
             });
             input.addEventListener('change', function () {
                 syncOutput(input);

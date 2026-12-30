@@ -147,6 +147,7 @@ export async function run({ browser, base, fixtures }) {
             input.value = value;
             input.dispatchEvent(new Event('input', { bubbles: true }));
         }
+        input.dispatchEvent(new Event('change', { bubbles: true }));
         return true;
     })()`);
     const afterDrag = await readState(page);

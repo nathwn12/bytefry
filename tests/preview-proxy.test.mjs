@@ -125,6 +125,7 @@ export async function run({ browser, base, fixtures, scratch }) {
         const fullBefore = hashOf(full);
         const prevBefore = hashOf(prev);
         const cyclesBefore = window.__watch ? window.__watch.cycles : -1;
+        const started = performance.now();
         slider.value = '30';
         slider.dispatchEvent(new Event('input', { bubbles: true }));
         for (let i = 0; i < 240; i++) {
@@ -136,6 +137,7 @@ export async function run({ browser, base, fixtures, scratch }) {
                     previewVisible: !prev.hidden,
                     status: document.getElementById('statustext').textContent,
                     frames: i,
+                    elapsedMs: Math.round(performance.now() - started),
                     cyclesBefore: cyclesBefore
                 });
             }
@@ -146,21 +148,27 @@ export async function run({ browser, base, fixtures, scratch }) {
             previewVisible: !prev.hidden,
             status: document.getElementById('statustext').textContent,
             frames: 240,
+            elapsedMs: Math.round(performance.now() - started),
             cyclesBefore: cyclesBefore
         });
     })()`);
 
     checks.push({
-        name: 'preview isolation: after an input event the preview canvas changes while the full canvas stays at its pre-drag hash',
+        name: 'preview isolation: after an input event the preview canvas changes within a frame-coalesced beat and no settle wait while the full canvas stays at its pre-drag hash',
         ok: isolation.changed === true && isolation.fullSame === true && isolation.previewVisible === true &&
+            isolation.frames <= 6 && isolation.elapsedMs < 150 &&
             (previewBeforeDrag.bytes || '').length > 0,
         detail: JSON.stringify(isolation)
     });
 
+    await page.evaluate(`(() => {
+        document.getElementById('f-brightness').dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+    })()`);
     await waitNextCycle(page, isolation.cyclesBefore);
     const settledHash = await fullHash(page);
     checks.push({
-        name: 'the settle render runs after the drag and changes the full canvas from the pre-drag hash',
+        name: 'the change render runs after the drag and changes the full canvas from the pre-drag hash',
         ok: settledHash !== fullBeforeDrag,
         detail: JSON.stringify({ before: fullBeforeDrag, settled: settledHash })
     });
@@ -175,7 +183,7 @@ export async function run({ browser, base, fixtures, scratch }) {
     const afterSettlePreview = await previewState(page);
     const afterSettleControls = await page.evaluateJson('window.__t.controls()');
     checks.push({
-        name: 'adjusted final after drag plus settle byte-equals the direct full-pipeline render at the same values',
+        name: 'adjusted final after drag plus change byte-equals the direct full-pipeline render at the same values',
         ok: settledHash === directHash && afterSettlePreview.hidden === true && afterSettleControls.save === false,
         detail: JSON.stringify({ settled: settledHash, direct: directHash, previewHidden: afterSettlePreview.hidden, controls: afterSettleControls })
     });
@@ -202,7 +210,7 @@ export async function run({ browser, base, fixtures, scratch }) {
     await waitNextCycle(page, pairDirectBefore);
     const pairDirectHash = await fullHash(page);
     checks.push({
-        name: 'rapid keyboard input plus change pairs coalesce to one final render with no settle double render',
+        name: 'rapid keyboard input plus change pairs coalesce to one final render with no double render',
         ok: pairCycles - pairBefore === 1 && pairHash === pairDirectHash,
         detail: JSON.stringify({ cycles: pairCycles - pairBefore, settled: pairHash, direct: pairDirectHash })
     });
@@ -306,13 +314,17 @@ export async function run({ browser, base, fixtures, scratch }) {
         detail: JSON.stringify(blocked)
     });
 
+    await page.evaluate(`(() => {
+        document.getElementById('f-brightness').dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+    })()`);
     await waitNextCycle(page, blocked.cyclesBefore);
     await page.evaluate('window.__t.armSave()');
     await page.evaluate('window.__t.pressSave()');
     const settledSaved = await page.evaluateJson('window.__t.savedPixelsBase64()');
     const settledCanvas = await page.evaluateJson('window.__t.canvasPixelsBase64()');
     checks.push({
-        name: 'after the settle render Save exports the latest amount',
+        name: 'after the change render Save exports the latest amount',
         ok: settledSaved.ok === true && settledSaved.width === settledCanvas.width &&
             settledSaved.height === settledCanvas.height && entryHash(settledSaved) === entryHash(settledCanvas),
         detail: JSON.stringify({ saved: entryHash(settledSaved), canvas: entryHash(settledCanvas) })
