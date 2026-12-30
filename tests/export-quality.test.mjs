@@ -83,10 +83,14 @@ async function saveThroughFallback(page, qualities) {
         window.__t.pressSave();
         const payload = await window.__t.savedPayload();
         const encodes = JSON.parse(window.__t.encodeList());
+        const dataUrls = JSON.parse(window.__t.dataUrlList());
         const last = encodes.length ? encodes[encodes.length - 1] : null;
         return JSON.stringify({
             payload: JSON.parse(payload),
+            askedType: last ? last[0] : 'none',
             qualityAsked: last ? last[1] : 'none',
+            encodes: encodes,
+            dataUrls: dataUrls,
             references: ${JSON.stringify(qualities)}.map(quality => window.__t.canvasEncode(quality)),
             status: document.getElementById('statustext').textContent
         });
@@ -136,6 +140,7 @@ export const name = 'export-quality';
 export async function run({ browser, base, fixtures }) {
     const checks = [];
     const small = fixtures[0];
+    const photo = fixtures[1];
     const page = await openInApp(browser, base);
 
     await page.evaluate(RENDER_WATCH);
@@ -196,6 +201,18 @@ export async function run({ browser, base, fixtures }) {
         ok: /^Exported .*\.jpg$/.test(zero.status),
         detail: `status "${zero.status}"`
     });
+    checks.push({
+        name: 'the treated fallback export encodes through async toBlob and never synchronous canvas.toDataURL',
+        ok: zero.payload.ok === true && zero.askedType === 'image/jpeg' &&
+            zero.qualityAsked === 0 &&
+            zero.encodes.length === 1 &&
+            zero.encodes[0][0] === 'image/jpeg' &&
+            zero.encodes[0][1] === 0 &&
+            zero.dataUrls.length === 0 &&
+            zero.payload.hash === zero.references['0'].hash,
+        detail: JSON.stringify({ askedType: zero.askedType, qualityAsked: zero.qualityAsked,
+            encodes: zero.encodes, dataUrls: zero.dataUrls })
+    });
 
 
     const native = await page.evaluateJson(`(async () => {
@@ -224,17 +241,28 @@ export async function run({ browser, base, fixtures }) {
             hasName: typeof call.suggestedName === 'string' && call.suggestedName.length > 0,
             saved: JSON.parse(window.__t.fingerprint(call.dataUrl)),
             at0: reference,
-            at08: elsewhere
+            at08: elsewhere,
+            encodes: JSON.parse(window.__t.encodeList()),
+            dataUrls: JSON.parse(window.__t.dataUrlList())
         });
     })()`);
 
     checks.push({
         name: 'the native JPEG save receives the quality-0 payload of the same canvas',
-        ok: native.calls === 1 && nativePayload.mime === 'image/jpeg' && nativePayload.hasName &&
+        ok: nativePayload.calls === 1 && nativePayload.mime === 'image/jpeg' && nativePayload.hasName &&
             isJpeg(nativePayload.saved.prefix) &&
             nativePayload.saved.hash === nativePayload.at0.hash &&
             nativePayload.saved.hash !== nativePayload.at08.hash,
         detail: JSON.stringify(nativePayload)
+    });
+    checks.push({
+        name: 'the native treated save converts through async toBlob and never synchronous canvas.toDataURL',
+        ok: nativePayload.calls === 1 &&
+            nativePayload.encodes.length === 1 &&
+            nativePayload.encodes[0][0] === 'image/jpeg' &&
+            nativePayload.encodes[0][1] === 0 &&
+            nativePayload.dataUrls.length === 0,
+        detail: JSON.stringify({ encodes: nativePayload.encodes, dataUrls: nativePayload.dataUrls })
     });
 
 
@@ -288,6 +316,162 @@ export async function run({ browser, base, fixtures }) {
             slider: 0, savedBytes: fallbackBytes.length, sourceBytes: shippedSource.length })
     });
 
+    await setControl(page, 'f-brightness', 25);
+    await page.evaluateJson(`(() => {
+        window.__copyCalls = [];
+        window.fryerHost = {
+            available: true,
+            version: 1,
+            copyImage: function (args) {
+                window.__copyCalls.push(args);
+                return Promise.resolve({ ok: true, width: 1, height: 1 });
+            }
+        };
+        document.getElementById('copy-btn').hidden = false;
+        window.__t.armEncodes();
+        document.getElementById('copy-btn').click();
+        return true;
+    })()`);
+    await page.waitFor('window.__copyCalls && window.__copyCalls.length === 1', 30000);
+    await page.waitFor('document.getElementById("statustext").textContent === "Copied to the clipboard."', 30000);
+    const copied = await page.evaluateJson(`(() => {
+        const call = window.__copyCalls[0] || {};
+        const reference = JSON.parse(window.__t.canvasEncodePng());
+        return JSON.stringify({
+            calls: window.__copyCalls.length,
+            saved: JSON.parse(window.__t.fingerprint(call.dataUrl)),
+            reference: reference,
+            encodes: JSON.parse(window.__t.encodeList()),
+            dataUrls: JSON.parse(window.__t.dataUrlList()),
+            status: document.getElementById('statustext').textContent,
+            copyDisabled: document.getElementById('copy-btn').disabled
+        });
+    })()`);
+    checks.push({
+        name: 'treated host copy converts a PNG through async toBlob and never synchronous canvas.toDataURL',
+        ok: copied.calls === 1 && isPng(copied.saved.prefix) &&
+            copied.saved.bytes === copied.reference.bytes &&
+            copied.saved.hash === copied.reference.hash &&
+            copied.encodes.length === 1 &&
+            copied.encodes[0][0] === 'image/png' &&
+            copied.encodes[0][1] === null &&
+            copied.dataUrls.length === 0 &&
+            copied.copyDisabled === false,
+        detail: JSON.stringify(copied)
+    });
+
+    await page.evaluate(`(() => { delete window.fryerHost; return true; })()`);
+    await page.evaluateJson(`(() => {
+        window.__t.armSave();
+        window.__t.failNextEncode();
+        window.__t.armEncodes();
+        window.__t.pressSave();
+        return true;
+    })()`);
+    await page.waitFor('document.getElementById("statustext").getAttribute("data-kind") === "error"', 30000);
+    const failedSave = await page.evaluateJson(`JSON.stringify({
+        status: document.getElementById('statustext').textContent,
+        controls: JSON.parse(window.__t.controls()),
+        encodes: JSON.parse(window.__t.encodeList()),
+        dataUrls: JSON.parse(window.__t.dataUrlList())
+    })`);
+    checks.push({
+        name: 'a toBlob failure during fallback export is reported and leaves export available again',
+        ok: /^Export failed:/.test(failedSave.status) &&
+            failedSave.controls.kind === 'error' &&
+            failedSave.controls.save === false && failedSave.controls.copy === false &&
+            failedSave.encodes.length === 1 &&
+            failedSave.encodes[0][0] === 'image/png' &&
+            failedSave.dataUrls.length === 0,
+        detail: JSON.stringify(failedSave)
+    });
+
     await page.close();
+
+    const race = await openInApp(browser, base);
+    await race.evaluate(RENDER_WATCH);
+    await loadAndWait(race, small);
+    await setControl(race, 'f-brightness', 25);
+
+    const pending = await race.evaluateJson(`(() => {
+        window.__t.armSave();
+        window.__t.armEncodes();
+        window.__t.holdNextEncode();
+        window.__t.pressSave();
+        return JSON.stringify({
+            controls: JSON.parse(window.__t.controls()),
+            encodes: JSON.parse(window.__t.encodeList())
+        });
+    })()`);
+    checks.push({
+        name: 'a held treated export keeps Save and Copy disabled while pending',
+        ok: pending.controls.save === true && pending.controls.copy === true &&
+            pending.encodes.length === 1 &&
+            pending.encodes[0][0] === 'image/png' &&
+            pending.encodes[0][1] === null,
+        detail: JSON.stringify(pending)
+    });
+
+    await loadAndWait(race, photo);
+    const unblocked = await race.evaluateJson(`JSON.stringify({
+        controls: JSON.parse(window.__t.controls())
+    })`);
+    checks.push({
+        name: 'replacing the image while an export is held unblocks Save and Copy when the new image is ready',
+        ok: unblocked.controls.save === false && unblocked.controls.copy === false &&
+            unblocked.controls.status === 'Done',
+        detail: JSON.stringify(unblocked)
+    });
+
+    const newSave = await race.evaluateJson(`(async () => {
+        window.__t.armSave();
+        window.__t.pressSave();
+        const raw = JSON.parse(await window.__t.savedBytesBase64());
+        const size = JSON.parse(await window.__t.savedSize());
+        return JSON.stringify({
+            raw: raw,
+            size: size,
+            status: document.getElementById('statustext').textContent
+        });
+    })()`);
+    checks.push({
+        name: 'the new image saves its own pixels while the old export callback is still held',
+        ok: newSave.raw.ok === true && newSave.raw.type === 'image/png' &&
+            String(newSave.raw.bytes || '').length > 0 &&
+            newSave.size.ok === true &&
+            newSave.size.width === photo.width && newSave.size.height === photo.height &&
+            /^Exported .*\.png$/.test(newSave.status),
+        detail: JSON.stringify({ type: newSave.raw.type, savedBytes: String(newSave.raw.bytes || '').length,
+            size: [newSave.size.width, newSave.size.height],
+            fixture: [photo.width, photo.height], status: newSave.status })
+    });
+
+    const released = await race.evaluateJson(`(async () => {
+        window.__t.armSave();
+        const statusBefore = document.getElementById('statustext').textContent;
+        const released = await window.__t.releaseHeldEncode();
+        await new Promise(resolve => setTimeout(resolve, 150));
+        return JSON.stringify({
+            released: released,
+            statusBefore: statusBefore,
+            status: document.getElementById('statustext').textContent,
+            controls: JSON.parse(window.__t.controls()),
+            savedCaptured: window.__t.savedCaptured(),
+            saveClicks: window.__t.saveClicks(),
+            encodes: JSON.parse(window.__t.encodeList()),
+            dataUrls: JSON.parse(window.__t.dataUrlList())
+        });
+    })()`);
+    checks.push({
+        name: 'releasing the stale held export causes no download, status overwrite, or relock',
+        ok: released.released === true &&
+            released.status === released.statusBefore &&
+            released.controls.save === false && released.controls.copy === false &&
+            released.savedCaptured === false && released.saveClicks === 0 &&
+            released.encodes.length === 0 && released.dataUrls.length === 0,
+        detail: JSON.stringify(released)
+    });
+
+    await race.close();
     return { checks };
 }

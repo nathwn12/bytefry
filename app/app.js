@@ -91,7 +91,9 @@
         adoptToken: 0,
         previewCam: null,
         previewDirty: false,
-        previewToken: 0
+        previewToken: 0,
+        exporting: false,
+        exportGen: 0
     };
 
     var pendingSource = null;
@@ -208,13 +210,24 @@
 
     function canvasIsFinal() {
         return state.loaded && state.hasRendered && !state.loading &&
-            !state.rendering && !state.previewing;
+            !state.rendering && !state.previewing && !state.exporting;
     }
 
     function syncExportState() {
         var allowed = canvasIsFinal();
         el.saveBtn.disabled = !allowed;
         el.copyBtn.disabled = !allowed;
+    }
+
+    function invalidateExport() {
+        state.exportGen += 1;
+        state.exporting = false;
+        syncExportState();
+    }
+
+    function exportIsCurrent(gen, loadToken) {
+        return state.exporting && state.exportGen === gen &&
+            state.loadToken === loadToken;
     }
 
     function requireFinalCanvas() {
@@ -743,6 +756,28 @@
         });
     }
 
+    function blobToDataUrl(blob) {
+        return new Promise(function (resolve, reject) {
+            var reader = new FileReader();
+            reader.onload = function () {
+                if (typeof reader.result === 'string') resolve(reader.result);
+                else reject(new Error('the image could not be encoded'));
+            };
+            reader.onerror = function () {
+                reject(reader.error || new Error('the image could not be encoded'));
+            };
+            reader.onabort = function () {
+                reject(new Error('the image could not be encoded'));
+            };
+            reader.readAsDataURL(blob);
+        });
+    }
+
+    async function canvasToDataUrl(canvas, type, quality) {
+        var blob = await canvasToBlob(canvas, type, quality);
+        return blobToDataUrl(blob);
+    }
+
     async function decodeBlob(blob) {
         if (typeof createImageBitmap === 'function') {
             return createImageBitmap(blob);
@@ -837,6 +872,8 @@
         if (el.about && el.about.open) return;
         window.clearTimeout(keyRenderTimer);
         keyRenderTimer = 0;
+        var hadExport = state.exporting;
+        if (hadExport) invalidateExport();
         if (state.loading) {
             applyingHistory = false;
             state.loadToken += 1;
@@ -865,7 +902,9 @@
             resetPreviewRequests();
             if (state.loaded && state.image) requestRender();
             else syncExportState();
+            return;
         }
+        if (hadExport) setStatus('Export cancelled.');
     }
 
     var undoStack = [];
@@ -1111,7 +1150,7 @@
         state.loadToken += 1;
         state.loading = true;
 
-        syncExportState();
+        invalidateExport();
         setBusy(true);
         setStatus('Loading image…');
 
@@ -1340,74 +1379,104 @@
         return isFinite(parsed) ? clamp(parsed, 0, 1) : 1;
     }
 
-    function exportImage() {
+    async function exportImage() {
         if (!state.loaded) return;
         if (!requireFinalCanvas()) return;
+        if (state.exporting) return;
 
-        var mime;
-        var ext;
-        var dataUrl;
-        var passthroughBytes = null;
-        var host = hostBridge();
-        if (crushActive()) {
-            mime = 'image/jpeg';
-            ext = '.jpg';
-            dataUrl = el.canvas.toDataURL('image/jpeg', sliderQuality());
-        } else if (isUntouched() && state.sourceBytes && state.sourceBytes.length) {
-            mime = state.sourceMime || 'image/png';
-            ext = state.sourceExt || EXT_FOR_MIME[mime] || '.png';
-            if (host) dataUrl = dataUrlFromBytes(state.sourceBytes, mime);
-            else passthroughBytes = state.sourceBytes;
-        } else if (state.sourceMime === 'image/jpeg') {
-            mime = 'image/jpeg';
-            ext = '.jpg';
-            dataUrl = el.canvas.toDataURL('image/jpeg', 1);
-        } else {
-            mime = 'image/png';
-            ext = '.png';
-            dataUrl = el.canvas.toDataURL('image/png');
-        }
-        var name = 'bytefry_' + Math.floor(Date.now()) + ext;
+        var gen = ++state.exportGen;
+        var loadToken = state.loadToken;
+        state.exporting = true;
+        syncExportState();
+        try {
+            var host = hostBridge();
+            var crush = crushActive();
+            var sourceBytes = state.sourceBytes;
+            var sourceMime = state.sourceMime;
+            var sourceExt = state.sourceExt;
+            var passthrough = !crush && isUntouched() &&
+                sourceBytes && sourceBytes.length;
+            var quality = sliderQuality();
+            var mime;
+            var ext;
+            if (crush) {
+                mime = 'image/jpeg';
+                ext = '.jpg';
+            } else if (passthrough) {
+                mime = sourceMime || 'image/png';
+                ext = sourceExt || EXT_FOR_MIME[mime] || '.png';
+            } else if (sourceMime === 'image/jpeg') {
+                mime = 'image/jpeg';
+                ext = '.jpg';
+            } else {
+                mime = 'image/png';
+                ext = '.png';
+            }
+            var name = 'bytefry_' + Math.floor(Date.now()) + ext;
 
-        if (host) {
-            setStatus('Choose where to save…');
-            host.saveImage({
-                dataUrl: dataUrl,
-                mime: mime,
-                suggestedName: name,
-                title: 'Save image'
-            }).then(function (result) {
-                if (!result) {
-                    setStatus('Save cancelled.');
-                    return;
+            if (host) {
+                setStatus('Choose where to save…');
+                try {
+                    var dataUrl;
+                    if (crush) {
+                        dataUrl = await canvasToDataUrl(el.canvas, 'image/jpeg', quality);
+                    } else if (passthrough) {
+                        dataUrl = await blobToDataUrl(new Blob([sourceBytes], { type: mime }));
+                    } else if (sourceMime === 'image/jpeg') {
+                        dataUrl = await canvasToDataUrl(el.canvas, 'image/jpeg', 1);
+                    } else {
+                        dataUrl = await canvasToDataUrl(el.canvas, 'image/png');
+                    }
+                    if (!exportIsCurrent(gen, loadToken)) return;
+                    var result = await host.saveImage({
+                        dataUrl: dataUrl,
+                        mime: mime,
+                        suggestedName: name,
+                        title: 'Save image'
+                    });
+                    if (!exportIsCurrent(gen, loadToken)) return;
+                    if (!result) {
+                        setStatus('Save cancelled.');
+                        return;
+                    }
+                    setStatus('Saved ' + shortName(result.path || name));
+                } catch (err) {
+                    if (!exportIsCurrent(gen, loadToken)) return;
+                    setStatus('Save failed: ' + messageOf(err) + '. Try again.', 'error');
                 }
-                setStatus('Saved ' + shortName(result.path || name));
-            }).catch(function (err) {
-                setStatus('Save failed: ' + messageOf(err) + '. Try again.', 'error');
-            });
-            return;
-        }
+                return;
+            }
 
-        var blob;
-        if (passthroughBytes) {
-            blob = new Blob([passthroughBytes], { type: mime });
-        } else {
-            var comma = dataUrl.indexOf(',');
-            var binary = atob(dataUrl.slice(comma + 1));
-            var bytes = new Uint8Array(binary.length);
-            for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-            blob = new Blob([bytes], { type: mime });
-        }
+            var blob;
+            if (passthrough) {
+                blob = new Blob([sourceBytes], { type: mime });
+            } else if (crush) {
+                blob = await canvasToBlob(el.canvas, 'image/jpeg', quality);
+            } else if (sourceMime === 'image/jpeg') {
+                blob = await canvasToBlob(el.canvas, 'image/jpeg', 1);
+            } else {
+                blob = await canvasToBlob(el.canvas, 'image/png');
+            }
+            if (!exportIsCurrent(gen, loadToken)) return;
 
-        var url = URL.createObjectURL(blob);
-        var link = document.createElement('a');
-        link.href = url;
-        link.download = name;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        window.setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
-        setStatus('Exported ' + name);
+            var url = URL.createObjectURL(blob);
+            var link = document.createElement('a');
+            link.href = url;
+            link.download = name;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            window.setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
+            setStatus('Exported ' + name);
+        } catch (err) {
+            if (!exportIsCurrent(gen, loadToken)) return;
+            setStatus('Export failed: ' + messageOf(err) + '. Try again.', 'error');
+        } finally {
+            if (exportIsCurrent(gen, loadToken)) {
+                state.exporting = false;
+                syncExportState();
+            }
+        }
     }
 
     function shortName(path) {
@@ -1415,21 +1484,34 @@
         return parts[parts.length - 1] || path;
     }
 
-    function copyImage() {
+    async function copyImage() {
         if (!state.loaded) return;
         if (!requireFinalCanvas()) return;
+        if (state.exporting) return;
 
         var host = hostBridge();
         if (!host) return;
 
-        setStatus('Copying…');
-        host.copyImage({ dataUrl: el.canvas.toDataURL('image/png') })
-            .then(function () {
-                setStatus('Copied to the clipboard.');
-            })
-            .catch(function (err) {
-                setStatus('Copy failed: ' + messageOf(err) + '. Try again.', 'error');
-            });
+        var gen = ++state.exportGen;
+        var loadToken = state.loadToken;
+        state.exporting = true;
+        syncExportState();
+        try {
+            setStatus('Copying…');
+            var dataUrl = await canvasToDataUrl(el.canvas, 'image/png');
+            if (!exportIsCurrent(gen, loadToken)) return;
+            await host.copyImage({ dataUrl: dataUrl });
+            if (!exportIsCurrent(gen, loadToken)) return;
+            setStatus('Copied to the clipboard.');
+        } catch (err) {
+            if (!exportIsCurrent(gen, loadToken)) return;
+            setStatus('Copy failed: ' + messageOf(err) + '. Try again.', 'error');
+        } finally {
+            if (exportIsCurrent(gen, loadToken)) {
+                state.exporting = false;
+                syncExportState();
+            }
+        }
     }
 
 
