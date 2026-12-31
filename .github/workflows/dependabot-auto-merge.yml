@@ -1,8 +1,5 @@
 name: dependabot-auto-merge
 
-# Auto-merge is armed, never forced: GitHub's native auto-merge still waits for
-# every required check and review. No PR code is checked out or executed here;
-# only the API and Dependabot's signed metadata are read.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -20,6 +17,7 @@ jobs:
   auto-merge:
     if: github.event.pull_request.user.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}

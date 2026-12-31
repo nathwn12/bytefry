@@ -59,7 +59,6 @@ internal sealed class NodeBridge
     }
 
     internal bool Available => _nodePath.Length > 0;
-    internal string NodePath => _nodePath;
 
     internal List<(string Name, bool Ok, string Detail)> Run(string script, string workDir)
     {
