@@ -4,7 +4,7 @@
 
 <h1 align="center">Bytefry</h1>
 
-<p align="center"><strong>Deep-fry an image on Windows — repeat JPEG crush, a bulge pinch and five filters, entirely on your machine, then save. Nothing leaves the machine.</strong></p>
+<p align="center"><strong>Deep-fry images offline on Windows with repeated JPEG compression, bulge and five filters.</strong></p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-blue" alt="GPL-3.0-only" /></a>
@@ -13,7 +13,7 @@
   <a href="https://github.com/nathwn12/bytefry/actions/workflows/ci.yml"><img src="https://github.com/nathwn12/bytefry/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
 </p>
 
-<p align="center"><a href="#quick-start">Quick Start</a> · <a href="#why-bytefry">Why</a> · <a href="#features">Features</a> · <a href="#how-it-works">How it works</a> · <a href="#requirements">Requirements</a> · <a href="#development">Development</a> · <a href="#troubleshooting">Troubleshooting</a> · <a href="#license">License</a></p>
+<p align="center"><a href="#install">Install</a> · <a href="#quick-start">Quick Start</a> · <a href="#why-bytefry">Why</a> · <a href="#features">Features</a> · <a href="#how-it-works">How it works</a> · <a href="#requirements">Requirements</a> · <a href="#development">Development</a> · <a href="#troubleshooting">Troubleshooting</a> · <a href="#license">License</a></p>
 
 <p align="center">
   <img src="assets/screenshot.png" width="640" alt="Bytefry editor showing the image drop area, filter sliders, JPEG settings and bulge control" />
