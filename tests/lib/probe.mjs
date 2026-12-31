@@ -3,7 +3,6 @@ export const PROBE = `(() => {
 
   const statusEl = document.getElementById('statustext');
   const stepEl = document.getElementById('status-step');
-  const frameEl = document.getElementById('frame');
   const canvasEl = document.getElementById('canvas');
   const saveEl = document.getElementById('dl-btn');
 
